@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- 設定画面でつようら王11microを登録できます。評価ファイルの SHA-256、エンジンによる読み込み、初期局面の評価値を登録前に確認します。
+
+### Changed
+
+- 外部 USI エンジンの通常解析時間は既定で450 msです。設定画面からエンジンごとに調整できます。
+
+### Fixed
+
+- 外部 USI エンジンが途中経過、上下界、複数候補を出しても、最終手と対応する主候補の確定評価を使います。
+
 ## [0.2.1] - 2026-12-17
 
 ### Changed

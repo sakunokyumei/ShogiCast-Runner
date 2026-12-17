@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 export interface UsiScore {
   type: 'cp' | 'mate';
   value: number;
+  bound?: 'lowerbound' | 'upperbound';
 }
 
 export interface UsiInfo {
@@ -11,6 +12,7 @@ export interface UsiInfo {
   seldepth?: number;
   nodes?: number;
   time?: number;
+  multipv?: number;
   score?: UsiScore;
   pv?: string[];
 }
@@ -32,6 +34,8 @@ export interface UsiEngineConfig {
   analyzeMs?: number;
 }
 
+export const DEFAULT_ANALYZE_MS = 450;
+
 export function sanitizeUsiLine(value: string, label: string): string {
   if (/[\r\n\0]/.test(value)) {
     throw new Error(`Invalid control characters in USI ${label}`);
@@ -45,6 +49,7 @@ export function parseUsiInfoLine(line: string): UsiInfo | null {
   const info: UsiInfo = {};
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
+    if (t === 'string') break;
     if (t === 'depth' && i + 1 < tokens.length) {
       const n = Number(tokens[++i]);
       if (Number.isFinite(n)) info.depth = n;
@@ -57,6 +62,9 @@ export function parseUsiInfoLine(line: string): UsiInfo | null {
     } else if (t === 'time' && i + 1 < tokens.length) {
       const n = Number(tokens[++i]);
       if (Number.isFinite(n)) info.time = n;
+    } else if (t === 'multipv' && i + 1 < tokens.length) {
+      const n = Number(tokens[++i]);
+      if (Number.isInteger(n) && n > 0) info.multipv = n;
     } else if (t === 'score' && i + 2 < tokens.length) {
       const kind = tokens[++i];
       const rawVal = tokens[++i];
@@ -70,6 +78,11 @@ export function parseUsiInfoLine(line: string): UsiInfo | null {
           const n = Number(rawVal);
           if (Number.isFinite(n)) info.score = { type: 'mate', value: n };
         }
+      }
+      const bound = tokens[i + 1];
+      if (info.score && (bound === 'lowerbound' || bound === 'upperbound')) {
+        info.score.bound = bound;
+        i++;
       }
     } else if (t === 'pv') {
       info.pv = tokens.slice(i + 1).filter(Boolean);
@@ -100,7 +113,10 @@ export class UsiEngineProcess {
   constructor(config: UsiEngineConfig) {
     this.id = config.id;
     this.name = config.name;
-    this.analyzeMs = Math.max(50, Math.min(10000, Math.round(config.analyzeMs ?? 250)));
+    this.analyzeMs = Math.max(
+      50,
+      Math.min(10000, Math.round(config.analyzeMs ?? DEFAULT_ANALYZE_MS)),
+    );
     this.#config = config;
   }
 
@@ -186,7 +202,7 @@ export class UsiEngineProcess {
     });
   }
 
-  async ensureReady(): Promise<void> {
+  async ensureReady(onReadyInfo?: (line: string) => void): Promise<void> {
     if (this.#readyPromise) return this.#readyPromise;
     this.#readyPromise = (async () => {
       try {
@@ -207,7 +223,10 @@ export class UsiEngineProcess {
             this.#send(`setoption name ${cleanKey} value ${cleanVal}`);
           }
         }
-        const readyOk = this.#waitForLine((line) => line.trim() === 'readyok', 15000);
+        const readyOk = this.#waitForLine((line) => {
+          if (line.startsWith('info string ')) onReadyInfo?.(line);
+          return line.trim() === 'readyok';
+        }, 15000);
         this.#send('isready');
         await readyOk;
       } catch (err) {
@@ -252,15 +271,20 @@ export class UsiEngineProcess {
         }
 
         const started = performance.now();
-        let latestInfo: UsiInfo | undefined;
+        const scoredLines = new Map<string, UsiInfo>();
+        let scoreWithoutPv: UsiInfo | undefined;
         let stopSent = false;
 
         const onLine = (line: string) => {
           if (line.startsWith('info ')) {
             const parsed = parseUsiInfoLine(line);
-            if (parsed) {
-              latestInfo = parsed;
+            if (!parsed?.score || parsed.score.bound || (parsed.multipv ?? 1) !== 1) return;
+            const move = parsed.pv?.[0];
+            if (move) {
+              scoredLines.set(move, parsed);
               if (!stopSent && !callerSettled) onInfo?.(parsed);
+            } else {
+              scoreWithoutPv = parsed;
             }
           }
         };
@@ -294,6 +318,8 @@ export class UsiEngineProcess {
           const parts = bestLine.trim().split(/\s+/);
           const bestmove = parts[1] ?? '';
           const ponder = parts[2] === 'ponder' ? parts[3] : undefined;
+          const latestInfo =
+            scoredLines.get(bestmove) ?? (scoredLines.size ? undefined : scoreWithoutPv);
           const outcome: UsiSearchOutcome = {
             bestmove,
             ...(ponder ? { ponder } : {}),

@@ -32,6 +32,14 @@ Copy [models.example.json](./models.example.json) to `models.json`, or pass CLI 
 node dist/server.mjs --usi /path/to/usi-engine --usi-name "Custom USI" --ollama-model qwen2.5:7b
 ```
 
+`analyzeMs` sets the main USI search time per position. Its default is 450 ms and the setup page accepts 50–10,000 ms. If a different move was played, the runner also searches the position after that move.
+
+### TsuyouraOu 11 micro
+
+Extract the [11 micro weights](https://yaneurao.fanbox.cc/posts/12761272) and obtain a YaneuraOu USI executable built for `SFNN_ka2_2048_8_64_progress8`. In the setup page, select the executable, choose **つようら王11micro**, and enter the directory containing `nn.bin` and `progress.bin`. The runner verifies the hashes, checks that the engine loads both files, and searches the starting position before registering the engine.
+
+The YaneuraOu project distributes the weights under the MIT license. The GPL-3.0 engine runs as a separate local process. Keep the upstream license notice alongside the extracted weights. [Weight license announcement](https://yaneuraou.yaneu.com/2026/10/14/tsuyou-11-mini-micro-released-under-mit-license/) · [Engine license](https://github.com/yaneurao/YaneuraOu/blob/master/LICENSE)
+
 ## Development
 
 ```sh

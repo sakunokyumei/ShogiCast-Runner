@@ -7,8 +7,8 @@ import { join, resolve } from 'node:path';
 import { Color } from 'tsshogi';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createModelsHubServer, type ModelsHubInstance } from '../src/server';
-import { usiScoreToSente } from '../src/usi/usi-adapter';
-import { sanitizeUsiLine, UsiEngineProcess } from '../src/usi/usi-client';
+import { usiAnalyze, usiScoreToSente } from '../src/usi/usi-adapter';
+import { parseUsiInfoLine, sanitizeUsiLine, UsiEngineProcess } from '../src/usi/usi-client';
 
 const START_SFEN = 'lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1';
 const MOCK_USI_PATH = resolve(process.cwd(), 'tests/fixtures/mock-usi.mjs');
@@ -77,6 +77,46 @@ describe('BYO USI engine process & adapter', () => {
     const afterAbort = await engine.search(`position sfen ${START_SFEN}`, 80);
     expect(afterAbort.bestmove).toBe('7g7f');
     expect(afterAbort.info?.depth).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps the exact principal score through bounds, other candidates, and progress lines', async () => {
+    expect(parseUsiInfoLine('info depth 8 multipv 2 score mate - upperbound pv 7g7f')).toEqual({
+      depth: 8,
+      multipv: 2,
+      score: { type: 'mate', value: -1, bound: 'upperbound' },
+      pv: ['7g7f'],
+    });
+    expect(parseUsiInfoLine('info depth 9 string score cp 400')).toEqual({ depth: 9 });
+    const engine = new UsiEngineProcess({
+      id: 'noisy',
+      name: 'Noisy USI',
+      path: process.execPath,
+      args: [MOCK_USI_PATH, 'changed-pv'],
+    });
+    procs.push(engine);
+    expect(engine.analyzeMs).toBe(450);
+    const depths: number[] = [];
+    const outcome = await engine.search(`position sfen ${START_SFEN}`, 60, (info) =>
+      depths.push(info.depth!),
+    );
+    expect(depths).toEqual([3, 6, 7]);
+    expect(outcome.info).toMatchObject({
+      depth: 6,
+      score: { type: 'cp', value: 85 },
+      pv: ['7g7f', '3c3d'],
+    });
+  });
+
+  it('does not invent a zero evaluation when the engine only supplies bounds', async () => {
+    const engine = new UsiEngineProcess({
+      id: 'bounds-only',
+      name: 'Bounds-only USI',
+      path: process.execPath,
+      args: [MOCK_USI_PATH, 'no-exact'],
+      analyzeMs: 60,
+    });
+    procs.push(engine);
+    await expect(usiAnalyze(engine, START_SFEN, '7g7f')).rejects.toThrow('no exact score');
   });
 });
 
@@ -242,6 +282,37 @@ describe('ShogiCast-Runner HTTP hub', () => {
     } finally {
       await new Promise<void>((done) => ollama.close(() => done()));
     }
+  });
+
+  it('rejects missing or modified TsuyouraOu weights before starting an engine', async () => {
+    const evalDir = mkdtempSync(join(tmpdir(), 'sc-runner-eval-'));
+    tempDirs.push(evalDir);
+    const hub = createModelsHubServer({ port: 0 });
+    hubs.push(hub);
+    if (!hub.server.listening) await once(hub.server, 'listening');
+    const base = `http://127.0.0.1:${(hub.server.address() as AddressInfo).port}`;
+    const testPreset = () =>
+      fetch(base + '/setup/test-engine', {
+        method: 'POST',
+        headers: { Origin: base, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          preset: 'tsuyouraou-11micro',
+          evalDir,
+          path: 'never-start-this-engine',
+        }),
+      });
+
+    const missing = await testPreset();
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: expect.stringContaining('nn.bin') });
+
+    // A file of the right size still has to match the published digest.
+    writeFileSync(join(evalDir, 'nn.bin'), Buffer.alloc(3864610));
+    const modified = await testPreset();
+    expect(modified.status).toBe(400);
+    expect(await modified.json()).toMatchObject({ error: expect.stringContaining('SHA-256') });
+    const state = await fetch(base + '/setup/state').then((res) => res.json());
+    expect(state).toMatchObject({ engines: [] });
   });
 
   it('serves same-origin setup UI, isolates /setup/* from CORS, and hot-reloads saved config', async () => {
