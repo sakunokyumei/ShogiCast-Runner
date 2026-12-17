@@ -77,4 +77,4 @@ npm run format     # コード整形
 
 ## ライセンス
 
-[MIT](./LICENSE) · 盤面・SFEN/USI 処理には `tsshogi`（MIT）を使用しています。
+[MIT](./LICENSE) · 盤面・SFEN/USI 処理には `tsshogi`（MIT）を使用しています。配布バンドルの先頭に両方の MIT ライセンス全文を収録しています。

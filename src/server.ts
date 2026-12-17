@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import packageInfo from '../package.json' with { type: 'json' };
 import {
   type CommentaryInput,
   generateOllamaCommentary,
@@ -113,7 +114,10 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
   const port = options.port ?? 4175;
   const allowNullOrigin = Boolean(options.allowNullOrigin);
   const allowlist = parseOriginAllowlist(options.allowedOrigins);
-  const serverInfo = options.serverInfo ?? { name: 'ShogiCast-Runner Hub', version: '0.2.0' };
+  const serverInfo = options.serverInfo ?? {
+    name: 'ShogiCast-Runner Hub',
+    version: packageInfo.version,
+  };
 
   let includeBuiltin = options.includeBuiltin !== false;
   let engineConfigs: UsiEngineConfig[] = [];

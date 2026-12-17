@@ -10,7 +10,7 @@ A standalone **ShogiCast Model Protocol v1 (`shogicast/v1`)** local model runner
 
 ## License Boundary (BYO Policy)
 
-This repository is strictly **MIT-licensed** with a single runtime dependency (`tsshogi`, MIT). No third-party binaries (such as GPLv3 engines), NNUE weight files, or LLM weights are bundled or auto-downloaded. Users supply their own legally obtained USI binaries via local configuration (`models.json` or `--usi`).
+This repository is strictly **MIT-licensed** with a single runtime dependency (`tsshogi`, MIT). Both MIT license notices are included at the start of the distributed bundles. No third-party binaries (such as GPLv3 engines), NNUE weight files, or LLM weights are bundled or auto-downloaded. Users supply their own legally obtained USI binaries via local configuration (`models.json` or `--usi`).
 
 ## Quickstart (1-Click Setup UI)
 

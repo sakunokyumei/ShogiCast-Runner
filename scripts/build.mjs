@@ -1,10 +1,16 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 
 mkdirSync('dist', { recursive: true });
 
+const notices = ['LICENSE', 'node_modules/tsshogi/LICENSE'].map((file) =>
+  readFileSync(file, 'utf8').trim().replace(/\*\//g, '* /'),
+);
 const banner = {
-  js: "import { createRequire as __scRequire } from 'node:module'; const require = __scRequire(import.meta.url);",
+  js: `/*!
+${notices.join('\n\n')}
+*/
+import { createRequire as __scRequire } from 'node:module'; const require = __scRequire(import.meta.url);`,
 };
 
 await esbuild.build({

@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -190,6 +190,58 @@ describe('ShogiCast-Runner HTTP hub', () => {
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(lines.at(-1)?.best).toBe('7g7f');
     expect(lines.at(-1)?.depth).toBe(6);
+  });
+
+  it('forwards position facts to Ollama and accepts older commentary requests', async () => {
+    const received: Array<{ recentMoves: string[]; positionFacts: string[] }> = [];
+    const ollama = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> };
+      received.push(JSON.parse(messages[1].content.split('\n')[1]));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          message: {
+            content: JSON.stringify({
+              lines: [{ role: 'commentator', text: '角道が開きました。' }],
+            }),
+          },
+        }),
+      );
+    }).listen(0, '127.0.0.1');
+    await once(ollama, 'listening');
+    try {
+      const hub = createModelsHubServer({
+        port: 0,
+        ollamaModel: 'test',
+        ollamaUrl: 'http://127.0.0.1:' + (ollama.address() as AddressInfo).port,
+      });
+      hubs.push(hub);
+      if (!hub.server.listening) await once(hub.server, 'listening');
+      const url =
+        'http://127.0.0.1:' +
+        (hub.server.address() as AddressInfo).port +
+        '/v1/commentary/generate';
+      const context = { recentMoves: ['☗７六歩'], positionFacts: ['角道が開きました。'] };
+      for (const fields of [{}, context]) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'ollama:test', ply: 2, move: '☖３四歩', ...fields }),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          lines: [{ role: 'commentator', text: '角道が開きました。' }],
+        });
+      }
+      expect(received).toEqual([
+        expect.objectContaining({ recentMoves: [], positionFacts: [] }),
+        expect.objectContaining(context),
+      ]);
+    } finally {
+      await new Promise<void>((done) => ollama.close(() => done()));
+    }
   });
 
   it('serves same-origin setup UI, isolates /setup/* from CORS, and hot-reloads saved config', async () => {

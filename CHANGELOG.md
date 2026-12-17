@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### Changed
+
+- Ollama の実況は、ShogiCast から渡された盤面の事実と直近の指し手を使って解説を生成します。従来のリクエストでも利用できます。
+- 配布バンドルに ShogiCast-Runner と tsshogi の MIT ライセンス全文を収録しました。
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
