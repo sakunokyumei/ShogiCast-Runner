@@ -1,7 +1,9 @@
 import { once } from 'node:events';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { Color } from 'tsshogi';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createModelsHubServer, type ModelsHubInstance } from '../src/server';
@@ -13,6 +15,7 @@ const MOCK_USI_PATH = resolve(process.cwd(), 'tests/fixtures/mock-usi.mjs');
 
 const hubs: ModelsHubInstance[] = [];
 const procs: UsiEngineProcess[] = [];
+const tempDirs: string[] = [];
 
 afterEach(async () => {
   while (procs.length) {
@@ -20,6 +23,9 @@ afterEach(async () => {
   }
   while (hubs.length) {
     await hubs.pop()!.close();
+  }
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
 });
 
@@ -184,5 +190,98 @@ describe('ShogiCast-Runner HTTP hub', () => {
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(lines.at(-1)?.best).toBe('7g7f');
     expect(lines.at(-1)?.depth).toBe(6);
+  });
+
+  it('serves same-origin setup UI, isolates /setup/* from CORS, and hot-reloads saved config', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sc-runner-setup-'));
+    tempDirs.push(tempDir);
+    const configPath = join(tempDir, 'models.json');
+    const launcherPath =
+      process.platform === 'win32' ? join(tempDir, 'mock-usi.cmd') : join(tempDir, 'mock-usi.sh');
+
+    if (process.platform === 'win32') {
+      writeFileSync(launcherPath, `@"${process.execPath}" "${MOCK_USI_PATH}"\r\n`, 'utf8');
+    } else {
+      writeFileSync(
+        launcherPath,
+        `#!/bin/sh\nexec "${process.execPath}" "${MOCK_USI_PATH}"\n`,
+        'utf8',
+      );
+      chmodSync(launcherPath, 0o755);
+    }
+
+    const hub = createModelsHubServer({ port: 0, configPath });
+    hubs.push(hub);
+    if (!hub.server.listening) await once(hub.server, 'listening');
+    const port = (hub.server.address() as AddressInfo).port;
+    const base = `http://127.0.0.1:${port}`;
+
+    // Setup HTML UI renders cleanly
+    const htmlRes = await fetch(base + '/');
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get('content-type')).toContain('text/html');
+    expect(await htmlRes.text()).toContain('ShogiCast-Runner かんたん設定');
+
+    // Cross-origin /setup/* requests MUST be rejected (even from allowed GitHub Pages origin)
+    expect(
+      (
+        await fetch(base + '/setup/state', {
+          headers: { Origin: 'https://sakunokyumei.github.io' },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(base + '/setup/save', {
+          method: 'POST',
+          headers: {
+            Origin: 'https://evil.example',
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        })
+      ).status,
+    ).toBe(403);
+
+    // On Windows .cmd requires cmd.exe unless invoked via mock-usi.mjs directly,
+    // so verify test-engine on POSIX launcher and save/hot-reload on both OSes.
+    if (process.platform !== 'win32') {
+      const testRes = await fetch(base + '/setup/test-engine', {
+        method: 'POST',
+        headers: { Origin: base, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: launcherPath }),
+      });
+      expect(testRes.status).toBe(200);
+      const tested = (await testRes.json()) as { ok: boolean; idName?: string };
+      expect(tested.ok).toBe(true);
+      expect(tested.idName).toBe('Mock USI Engine');
+    }
+
+    // Save hot-reloads models.json and updates GET /v1/models immediately without restart
+    const saveRes = await fetch(base + '/setup/save', {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        includeBuiltin: true,
+        engines: [
+          {
+            id: 'hot-usi',
+            name: 'Hot Reloaded USI',
+            path: process.execPath,
+            args: [MOCK_USI_PATH],
+          },
+        ],
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+    const savedFile = JSON.parse(readFileSync(configPath, 'utf8')) as {
+      engines: Array<{ id: string }>;
+    };
+    expect(savedFile.engines.map((e) => e.id)).toEqual(['hot-usi']);
+
+    const afterModels = (await (await fetch(base + '/v1/models')).json()) as {
+      models: Array<{ id: string }>;
+    };
+    expect(afterModels.models.map((m) => m.id)).toEqual(['shogicast-alpha', 'hot-usi']);
   });
 });

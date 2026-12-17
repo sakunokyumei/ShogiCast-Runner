@@ -12,17 +12,17 @@ A standalone **ShogiCast Model Protocol v1 (`shogicast/v1`)** local model runner
 
 This repository is strictly **MIT-licensed** with a single runtime dependency (`tsshogi`, MIT). No third-party binaries (such as GPLv3 engines), NNUE weight files, or LLM weights are bundled or auto-downloaded. Users supply their own legally obtained USI binaries via local configuration (`models.json` or `--usi`).
 
-## Quickstart
+## Quickstart (1-Click Setup UI)
 
 Requires Node.js `>= 22.12.0`:
 
 ```sh
 npm ci
 npm run build
-npm start
+node dist/server.mjs --open
 ```
 
-On Windows, you can launch [StartModel.cmd](./StartModel.cmd) (also included in [GitHub Releases](https://github.com/sakunokyumei/ShogiCast-Runner/releases)). Then open https://sakunokyumei.github.io/ShogiCast/ in Chrome or Edge, click **ローカルモデル**, and connect to `http://127.0.0.1:4175`.
+On Windows, extract `shogi-cast-runner.zip` from [GitHub Releases](https://github.com/sakunokyumei/ShogiCast-Runner/releases) and double-click [StartModel.cmd](./StartModel.cmd). It automatically opens `http://127.0.0.1:4175/`, where you can click **ShogiCast を開いて対局・解説する** to launch ShogiCast pre-connected, or add local USI engines and Ollama models visually without editing JSON files.
 
 ## CLI Options & Configuration
 

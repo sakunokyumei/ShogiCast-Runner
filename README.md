@@ -19,21 +19,21 @@
 
 ---
 
-## クイックスタート
+## クイックスタート（かんたん起動）
 
-Node.js **22.12 以降**が必要です。
+Windows なら [Releases](https://github.com/sakunokyumei/ShogiCast-Runner/releases) から `shogi-cast-runner.zip` を展開して **[StartModel.cmd](./StartModel.cmd) をダブルクリックするだけ** で使えます（Node.js 22.12 以降が必要です）。
+
+1. 起動するとブラウザで **かんたん設定画面（`http://127.0.0.1:4175/`）** が開きます。
+2. そのまま **「ShogiCast を開いて対局・解説する」** を押すと、`ShogiCast Alpha` に接続された状態で公開アプリが開きます（JSON 編集やコマンド入力は不要です）。
+3. 手元の USI 将棋AI（やねうら王・水匠など）や Ollama を追加したい場合も、同じ設定画面から `ファイルを選ぶ` / 自動スキャン / 接続テストで登録し、再起動なしで反映できます。
+
+開発環境からソースで起動する場合：
 
 ```sh
 npm ci
 npm run build
-npm start
+node dist/server.mjs --open
 ```
-
-Windows ではビルド後に [StartModel.cmd](./StartModel.cmd) をダブルクリックするだけで起動できます（[Releases](https://github.com/sakunokyumei/ShogiCast-Runner/releases) から配布アーカイブを展開してそのまま実行することも可能です）。
-
-1. `npm start`（既定 `http://127.0.0.1:4175`）を起動します。
-2. [ShogiCast](https://sakunokyumei.github.io/ShogiCast/) を Chrome / Edge で開き、右上の **「ローカルモデル」** から `http://127.0.0.1:4175` に接続します（コンソールに表示される `?model-server=...` リンクからの 1 クリック接続にも対応）。
-3. 「対局する」や「一局解説」で `ShogiCast Alpha` や登録した USI エンジンをそのまま選べます。
 
 ---
 

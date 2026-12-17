@@ -17,6 +17,7 @@ export interface HubFileConfig {
 }
 
 export interface ResolvedHubConfig {
+  configPath: string;
   port: number;
   allowNullOrigin: boolean;
   allowedOrigins: string[];
@@ -25,9 +26,10 @@ export interface ResolvedHubConfig {
   ollamaModel?: string;
   engines: UsiEngineConfig[];
   help: boolean;
+  open: boolean;
 }
 
-function validateEngineEntry(raw: unknown, index: number): UsiEngineConfig {
+export function validateEngineEntry(raw: unknown, index: number): UsiEngineConfig {
   if (!raw || typeof raw !== 'object') {
     throw new Error(`Invalid engine entry at index ${index}`);
   }
@@ -78,18 +80,21 @@ export function loadHubConfig(
       'ollama-url': { type: 'string' },
       'no-builtin': { type: 'boolean', default: false },
       'allow-null-origin': { type: 'boolean', default: false },
+      open: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
 
   if (values.help) {
     return {
+      configPath: resolve(cwd, 'models.json'),
       port: 4175,
       allowNullOrigin: false,
       allowedOrigins: [],
       includeBuiltin: true,
       engines: [],
       help: true,
+      open: false,
     };
   }
 
@@ -127,6 +132,7 @@ export function loadHubConfig(
   const ollamaUrl = ollamaModel ? validateLoopbackUrl(rawOllamaUrl) : undefined;
 
   return {
+    configPath: cfgPath ?? defaultCfg,
     port,
     allowNullOrigin: Boolean(values['allow-null-origin'] || fileCfg.allowNullOrigin),
     allowedOrigins: Array.isArray(fileCfg.allowedOrigins)
@@ -137,5 +143,6 @@ export function loadHubConfig(
     ...(ollamaModel ? { ollamaModel } : {}),
     engines,
     help: false,
+    open: Boolean(values.open),
   };
 }

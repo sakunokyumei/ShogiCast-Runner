@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Added
+- **非エンジニア向け「かんたん設定画面（Web UI）」（`src/setup-ui.ts`, `src/setup-helpers.ts`, `src/server.ts`）**：
+  - `StartModel.cmd`（`--open`）を起動するとブラウザで `http://127.0.0.1:4175/` が自動で開き、①「ShogiCast を開いて対局・解説する」ボタン（接続済み URL）、② `engines/` フォルダ自動スキャン・Windows「ファイルを選ぶ」ダイアログ・接続テスト＆名前自動取得・Threads / USI_Hash プルダウン選択、③ Ollama モデル自動検出＆保存が画面操作だけで完結します。
+  - 設定の追加・削除・変更時に `models.json` へ保存してサーバー再起動なしで即時ホットリロードします。
+
+### Security
+- セットアップ画面および `/setup/*` API に対して厳格な同一オリジン検査（`Origin` が自ポートのループバックと一致しない場合は `https://sakunokyumei.github.io` 由来を含めすべて `403`、CORS ヘッダ非付与）を適用し、外部サイトから設定画面を操作できないよう隔離しました。
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
