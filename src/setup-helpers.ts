@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { validateLoopbackUrl } from './commentary/ollama';
 import { type HubFileConfig, validateEngineEntry } from './config';
 import { UsiEngineProcess } from './usi/usi-client';
@@ -82,7 +82,8 @@ export async function testUsiExecutable(
   execPath: string,
   args?: string[],
   options?: Record<string, string | number | boolean>,
-): Promise<{ ok: boolean; idName?: string; idAuthor?: string; error?: string }> {
+  verifyEvalDir?: string,
+): Promise<{ ok: boolean; idName?: string; idAuthor?: string; score?: number; error?: string }> {
   const trimmed = String(execPath ?? '').trim();
   if (!trimmed) return { ok: false, error: '実行ファイルのパスを入力してください。' };
   const resolved = resolve(trimmed);
@@ -97,11 +98,40 @@ export async function testUsiExecutable(
     options,
   });
   try {
-    await proc.ensureReady();
+    const loadingFiles: string[] = [];
+    await proc.ensureReady(
+      verifyEvalDir
+        ? (line) => {
+            const file = /^info string loading (?:eval|progress) file : (.+)$/.exec(line)?.[1];
+            if (file) loadingFiles.push(file);
+          }
+        : undefined,
+    );
+    if (
+      verifyEvalDir &&
+      !['nn.bin', 'progress.bin'].every((name) =>
+        loadingFiles.some((path) => relative(resolve(verifyEvalDir, name), path) === ''),
+      )
+    ) {
+      return {
+        ok: false,
+        error:
+          '指定した評価ファイルの読み込みを確認できませんでした。11micro 対応の実行ファイルを選んでください。',
+      };
+    }
+    const outcome = verifyEvalDir ? await proc.search('position startpos', 300) : undefined;
+    const score = outcome?.info?.score;
+    if (verifyEvalDir && score?.type !== 'cp') {
+      return {
+        ok: false,
+        error: '評価値を取得できませんでした。11micro 対応の USI 実行ファイルを確認してください。',
+      };
+    }
     return {
       ok: true,
       ...(proc.engineMeta.name ? { idName: proc.engineMeta.name } : {}),
       ...(proc.engineMeta.author ? { idAuthor: proc.engineMeta.author } : {}),
+      ...(score ? { score: score.value } : {}),
     };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

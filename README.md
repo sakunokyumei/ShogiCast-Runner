@@ -61,6 +61,14 @@ node dist/server.mjs --open
 
 `analyzeMs` は通常解析で最善手を探す時間です。既定は450 msで、設定画面から50〜10,000 msに調整できます。本譜が最善手と異なる局面では、別途、本譜の着手後も探索します。
 
+### つようら王11microを使う
+
+1. [評価関数の配布元](https://yaneurao.fanbox.cc/posts/12761272)から11microを入手して展開します。やねうら王の USI 実行ファイルは `SFNN_ka2_2048_8_64_progress8` 対応版を用意してください。Linux での動作確認には、[やねうら王 c1b80ea](https://github.com/yaneurao/YaneuraOu/tree/c1b80eaa09fe13d5f12b1599d1ae4d53c224de30) を使用しました。
+2. Runner の設定画面で実行ファイルを選び、評価関数を「つようら王11micro」に切り替えます。`nn.bin` と `progress.bin` があるフォルダを指定して登録します。
+3. Runner が両ファイルの SHA-256、エンジンからの読み込み通知、初期局面の評価値を確認します。ShogiCast のエンジン選択欄に「つようら王11micro」が表示されます。
+
+評価関数はやねうら王プロジェクトによる MIT ライセンスの配布物です。やねうら王本体は GPL-3.0 の別プロセスとして起動します。配布元のライセンス表示は、展開した評価ファイルと一緒に保管してください。 [評価関数のライセンス](https://yaneuraou.yaneu.com/2026/10/14/tsuyou-11-mini-micro-released-under-mit-license/) ・ [やねうら王のライセンス](https://github.com/yaneurao/YaneuraOu/blob/master/LICENSE)
+
 ### 方法 B: コマンドライン引数で直接指定する
 
 ```sh

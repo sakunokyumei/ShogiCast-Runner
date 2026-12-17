@@ -19,6 +19,7 @@ import {
   testUsiExecutable,
 } from './setup-helpers';
 import { renderSetupHtml } from './setup-ui';
+import { TSUYOURAOU_MICRO, tsuyouraouMicroOptions } from './usi/tsuyouraou';
 import { usiAnalyze, usiDeepSearch } from './usi/usi-adapter';
 import { type UsiEngineConfig, UsiEngineProcess } from './usi/usi-client';
 
@@ -291,6 +292,18 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
             !Array.isArray(setupBody.options)
               ? (setupBody.options as Record<string, string | number | boolean>)
               : undefined;
+          if (setupBody.preset === TSUYOURAOU_MICRO) {
+            const preset = await tsuyouraouMicroOptions(setupBody.evalDir);
+            const options = { ...opts, ...preset };
+            const result = await testUsiExecutable(
+              String(setupBody.path ?? ''),
+              undefined,
+              options,
+              preset.EvalDir,
+            );
+            sendLocalJson(200, result.ok ? { ...result, options } : result);
+            return;
+          }
           sendLocalJson(
             200,
             await testUsiExecutable(String(setupBody.path ?? ''), undefined, opts),

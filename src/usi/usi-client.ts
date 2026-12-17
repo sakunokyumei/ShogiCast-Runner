@@ -202,7 +202,7 @@ export class UsiEngineProcess {
     });
   }
 
-  async ensureReady(): Promise<void> {
+  async ensureReady(onReadyInfo?: (line: string) => void): Promise<void> {
     if (this.#readyPromise) return this.#readyPromise;
     this.#readyPromise = (async () => {
       try {
@@ -223,7 +223,10 @@ export class UsiEngineProcess {
             this.#send(`setoption name ${cleanKey} value ${cleanVal}`);
           }
         }
-        const readyOk = this.#waitForLine((line) => line.trim() === 'readyok', 15000);
+        const readyOk = this.#waitForLine((line) => {
+          if (line.startsWith('info string ')) onReadyInfo?.(line);
+          return line.trim() === 'readyok';
+        }, 15000);
         this.#send('isready');
         await readyOk;
       } catch (err) {

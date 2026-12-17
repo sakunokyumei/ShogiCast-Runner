@@ -284,6 +284,37 @@ describe('ShogiCast-Runner HTTP hub', () => {
     }
   });
 
+  it('rejects missing or modified TsuyouraOu weights before starting an engine', async () => {
+    const evalDir = mkdtempSync(join(tmpdir(), 'sc-runner-eval-'));
+    tempDirs.push(evalDir);
+    const hub = createModelsHubServer({ port: 0 });
+    hubs.push(hub);
+    if (!hub.server.listening) await once(hub.server, 'listening');
+    const base = `http://127.0.0.1:${(hub.server.address() as AddressInfo).port}`;
+    const testPreset = () =>
+      fetch(base + '/setup/test-engine', {
+        method: 'POST',
+        headers: { Origin: base, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          preset: 'tsuyouraou-11micro',
+          evalDir,
+          path: 'never-start-this-engine',
+        }),
+      });
+
+    const missing = await testPreset();
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ error: expect.stringContaining('nn.bin') });
+
+    // A file of the right size still has to match the published digest.
+    writeFileSync(join(evalDir, 'nn.bin'), Buffer.alloc(3864610));
+    const modified = await testPreset();
+    expect(modified.status).toBe(400);
+    expect(await modified.json()).toMatchObject({ error: expect.stringContaining('SHA-256') });
+    const state = await fetch(base + '/setup/state').then((res) => res.json());
+    expect(state).toMatchObject({ engines: [] });
+  });
+
   it('serves same-origin setup UI, isolates /setup/* from CORS, and hot-reloads saved config', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'sc-runner-setup-'));
     tempDirs.push(tempDir);

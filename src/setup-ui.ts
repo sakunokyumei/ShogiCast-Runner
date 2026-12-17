@@ -1,3 +1,4 @@
+import { TSUYOURAOU_MICRO } from './usi/tsuyouraou';
 import { DEFAULT_ANALYZE_MS } from './usi/usi-client';
 
 export function renderSetupHtml(port: number): string {
@@ -77,6 +78,18 @@ export function renderSetupHtml(port: number): string {
           <button type="button" class="btn" id="pick-btn" hidden>ファイルを選ぶ…</button>
         </div>
       </label>
+      <label>評価関数
+        <select id="eng-preset">
+          <option value="">USI エンジンの既定</option>
+          <option value="${TSUYOURAOU_MICRO}">つようら王11micro</option>
+        </select>
+      </label>
+      <div id="eng-eval" hidden>
+        <p><a href="https://yaneurao.fanbox.cc/posts/12761272" target="_blank" rel="noopener">配布元</a>から11micro の評価ファイルを入手し、<code>SFNN_ka2_2048_8_64_progress8</code> 対応のやねうら王を選んでください。</p>
+        <label>nn.bin と progress.bin が入ったフォルダ
+          <input id="eng-eval-dir" placeholder="./engines/tsuyouraou-11micro/eval">
+        </label>
+      </div>
       <div class="row">
         <button type="button" class="btn" id="test-btn">接続テスト（名前を自動取得）</button>
         <span id="test-msg"></span>
@@ -243,7 +256,7 @@ export function renderSetupHtml(port: number): string {
         btn.textContent = p;
         btn.onclick = () => {
           byId('eng-path').value = p;
-          if (!byId('eng-name').value.trim()) {
+          if (!byId('eng-preset').value && !byId('eng-name').value.trim()) {
             const base = p.split(/[\\\\/]/).pop() || '';
             byId('eng-name').value = base.replace(/\\.[^.]+$/, '');
           }
@@ -275,28 +288,42 @@ export function renderSetupHtml(port: number): string {
       const data = await api('/setup/pick-file', { method: 'POST', body: '{}' });
       if (data.path) {
         byId('eng-path').value = data.path;
-        byId('test-btn').click();
+        if (!byId('eng-preset').value || byId('eng-eval-dir').value.trim()) byId('test-btn').click();
       }
     };
 
     byId('scan-btn').onclick = () => void scanEngines();
     byId('ollama-refresh').onclick = () => void refreshOllama();
 
+    byId('eng-preset').onchange = () => {
+      byId('eng-eval').hidden = !byId('eng-preset').value;
+      byId('test-msg').textContent = '';
+    };
+
+    function engineOptions() {
+      return { Threads: Number(byId('eng-threads').value), USI_Hash: Number(byId('eng-hash').value) };
+    }
+
+    function testEngine(path, preset, options) {
+      return api('/setup/test-engine', {
+        method: 'POST',
+        body: JSON.stringify(preset ? { path, preset, options, evalDir: byId('eng-eval-dir').value } : { path }),
+      });
+    }
+
     byId('test-btn').onclick = async () => {
       const path = byId('eng-path').value.trim();
+      const preset = byId('eng-preset').value;
       const msg = byId('test-msg');
       msg.className = '';
       msg.textContent = 'テスト中…';
       try {
-        const res = await api('/setup/test-engine', {
-          method: 'POST',
-          body: JSON.stringify({ path }),
-        });
+        const res = await testEngine(path, preset, engineOptions());
         if (res.ok) {
           msg.className = 'ok';
-          msg.textContent = '接続OK: ' + (res.idName || 'USI 応答確認');
+          msg.textContent = '接続OK: ' + (preset ? 'つようら王11micro（評価値 ' + res.score + '）' : res.idName || 'USI 応答確認');
           if (res.idName && !byId('eng-name').value.trim()) {
-            byId('eng-name').value = res.idName;
+            byId('eng-name').value = preset ? 'つようら王11micro' : res.idName;
           }
         } else {
           msg.className = 'err';
@@ -315,22 +342,29 @@ export function renderSetupHtml(port: number): string {
         return;
       }
       const base = (path.split(/[\\\\/]/).pop() || 'usi-engine').replace(/\\.[^.]+$/, '');
-      const name = byId('eng-name').value.trim() || base;
-      const threads = Number(byId('eng-threads').value) || 4;
-      const hash = Number(byId('eng-hash').value) || 512;
+      const preset = byId('eng-preset').value;
+      const name = byId('eng-name').value.trim() || (preset ? 'つようら王11micro' : base);
+      let options = engineOptions();
       const time = byId('eng-time');
       if (!time.reportValidity()) return;
-      const slug = (base.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'usi').replace(/^-|-$/g, '');
+      const analyzeMs = time.valueAsNumber;
+      const slug = preset || (base.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'usi').replace(/^-|-$/g, '');
       const used = new Set(state.engines.map((e) => e.id));
       let id = slug || 'usi';
       let n = 2;
       while (used.has(id) || id === 'shogicast-alpha') id = (slug || 'usi') + '-' + n++;
 
+      byId('add-btn').disabled = true;
       try {
+        if (preset) {
+          const result = await testEngine(path, preset, options);
+          if (!result.ok) throw new Error(result.error);
+          options = result.options;
+        }
         await saveConfig({
           engines: [
             ...state.engines,
-            { id, name, path, analyzeMs: time.valueAsNumber, options: { Threads: threads, USI_Hash: hash } },
+            { id, name, path, analyzeMs, options },
           ],
         });
         byId('eng-path').value = '';
@@ -339,6 +373,8 @@ export function renderSetupHtml(port: number): string {
         toast('「' + name + '」を追加し、すぐ使えるように反映しました！');
       } catch (err) {
         toast(err.message);
+      } finally {
+        byId('add-btn').disabled = false;
       }
     };
 
