@@ -1,0 +1,48 @@
+{
+  "name": "shogi-cast-runner",
+  "version": "0.1.0",
+  "description": "Local model runner & BYO USI / Ollama bridge for ShogiCast (shogicast/v1, MIT)",
+  "author": "sakunokyumei",
+  "license": "MIT",
+  "homepage": "https://github.com/sakunokyumei/ShogiCast-Runner#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sakunokyumei/ShogiCast-Runner.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sakunokyumei/ShogiCast-Runner/issues"
+  },
+  "keywords": [
+    "shogi",
+    "usi",
+    "shogicast",
+    "local-runner",
+    "ollama",
+    "tsshogi"
+  ],
+  "type": "module",
+  "main": "./dist/server.mjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.mjs",
+    "bench": "npm run build && node scripts/bench.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests scripts",
+    "format": "biome check --write src tests scripts",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+  },
+  "dependencies": {
+    "tsshogi": "2.3.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

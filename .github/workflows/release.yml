@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify tag matches package.json version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Tag ($TAG_VER) does not match package.json version ($PKG_VER)" >&2
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm run bench
+      - run: npm audit --audit-level=high
+
+      - name: Build release archive and SHA256SUMS
+        run: |
+          python - <<'PY'
+          import os, re
+          from hashlib import sha256
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+          files = [
+              "LICENSE",
+              "README.md",
+              "README.en.md",
+              "SECURITY.md",
+              "StartModel.cmd",
+              "models.example.json",
+              "dist/server.mjs",
+          ]
+          zip_path = Path("shogi-cast-runner.zip")
+          with ZipFile(zip_path, "w") as zf:
+              for name in files:
+                  info = ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+                  info.create_system = 3
+                  info.external_attr = 0o100644 << 16
+                  data = Path(name).read_bytes()
+                  if name.endswith(".cmd"):
+                      data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                  zf.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+
+          sums = f"{sha256(zip_path.read_bytes()).hexdigest()}  {zip_path.name}\n"
+          Path("SHA256SUMS").write_bytes(sums.encode("ascii"))
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          ver = tag.lstrip("v")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.M | re.S)
+          body = m.group(1).strip() if m else f"Release {tag}"
+          notes = (
+              f"{body}\n\n"
+              f"## ShogiCast Web App\n"
+              f"https://sakunokyumei.github.io/ShogiCast/\n\n"
+              f"## Checksums (SHA-256)\n"
+              f"```text\n{sums.strip()}\n```\n"
+          )
+          Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes, encoding="utf-8")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" shogi-cast-runner.zip SHA256SUMS --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "ShogiCast-Runner $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              shogi-cast-runner.zip \
+              SHA256SUMS \
+              --title "ShogiCast-Runner $GITHUB_REF_NAME" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi

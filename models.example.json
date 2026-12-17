@@ -1,0 +1,21 @@
+{
+  "port": 4175,
+  "includeBuiltin": true,
+  "allowNullOrigin": false,
+  "ollama": {
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen2.5:7b"
+  },
+  "engines": [
+    {
+      "id": "my-usi-engine",
+      "name": "My Local USI Engine",
+      "path": "./engines/my-usi-engine/engine.exe",
+      "analyzeMs": 300,
+      "options": {
+        "Threads": 4,
+        "USI_Hash": 512
+      }
+    }
+  ]
+}

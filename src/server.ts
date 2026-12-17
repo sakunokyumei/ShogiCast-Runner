@@ -1,0 +1,354 @@
+import { once } from 'node:events';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { pathToFileURL } from 'node:url';
+import {
+  type CommentaryInput,
+  generateOllamaCommentary,
+  validateLoopbackUrl,
+} from './commentary/ollama';
+import { loadHubConfig } from './config';
+import { analyse, deepSearch } from './engine';
+import { usiAnalyze, usiDeepSearch } from './usi/usi-adapter';
+import { type UsiEngineConfig, UsiEngineProcess } from './usi/usi-client';
+
+const DEFAULT_ORIGINS = ['https://sakunokyumei.github.io'];
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/;
+const MAX_BODY_BYTES = 64 * 1024;
+const BUILTIN_ID = 'shogicast-alpha';
+
+export interface ModelsHubServerOptions {
+  port?: number;
+  allowNullOrigin?: boolean;
+  allowedOrigins?: string[];
+  includeBuiltin?: boolean;
+  ollamaModel?: string;
+  ollamaUrl?: string;
+  engines?: UsiEngineConfig[];
+  serverInfo?: { name: string; version: string };
+  commentaryHandler?: (req: CommentaryInput, signal: AbortSignal) => Promise<unknown>;
+}
+
+export interface ModelsHubInstance {
+  server: Server;
+  close(): Promise<void>;
+}
+
+function parseOriginAllowlist(extra: string[] = []) {
+  const envOrigins = (process.env.SHOGICAST_ALLOW_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return new Set([...DEFAULT_ORIGINS, ...extra, ...envOrigins]);
+}
+
+function isAllowedHost(hostHeader: string | undefined, actualPort: number): boolean {
+  if (!hostHeader) return false;
+  return (
+    hostHeader === `127.0.0.1:${actualPort}` ||
+    hostHeader === `localhost:${actualPort}` ||
+    hostHeader === `[::1]:${actualPort}`
+  );
+}
+
+function isAllowedOrigin(
+  origin: string | undefined,
+  allowlist: Set<string>,
+  allowNullOrigin: boolean,
+): boolean {
+  if (origin === undefined) return true;
+  if (origin === 'null') return allowNullOrigin;
+  return LOOPBACK_ORIGIN_RE.test(origin) || allowlist.has(origin);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const declared = req.headers['content-length'];
+  if (declared !== undefined && !(Number(declared) <= MAX_BODY_BYTES)) {
+    throw Object.assign(new Error('Payload Too Large'), { statusCode: 413 });
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw Object.assign(new Error('Payload Too Large'), { statusCode: 413 });
+    }
+    chunks.push(buf);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw Object.assign(new Error('Invalid JSON'), { statusCode: 400 });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw Object.assign(new Error('JSON object body required'), { statusCode: 400 });
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Starts the ShogiCast Model Protocol v1 (shogicast/v1) loopback hub server.
+ */
+export function createModelsHubServer(options: ModelsHubServerOptions = {}): ModelsHubInstance {
+  const port = options.port ?? 4175;
+  const allowNullOrigin = Boolean(options.allowNullOrigin);
+  const allowlist = parseOriginAllowlist(options.allowedOrigins);
+  const includeBuiltin = options.includeBuiltin !== false;
+  const serverInfo = options.serverInfo ?? { name: 'ShogiCast-Runner Hub', version: '0.1.0' };
+
+  const usiEngines = new Map<string, UsiEngineProcess>();
+  for (const cfg of options.engines ?? []) {
+    if (cfg.id === BUILTIN_ID) {
+      throw new Error(`Reserved engine id cannot be overridden: ${BUILTIN_ID}`);
+    }
+    if (usiEngines.has(cfg.id)) {
+      throw new Error(`Duplicate engine id: ${cfg.id}`);
+    }
+    usiEngines.set(cfg.id, new UsiEngineProcess(cfg));
+  }
+
+  const ollamaUrl = options.ollamaModel
+    ? validateLoopbackUrl(options.ollamaUrl ?? 'http://127.0.0.1:11434')
+    : undefined;
+  const commentary =
+    options.commentaryHandler ??
+    (ollamaUrl && options.ollamaModel
+      ? (req: CommentaryInput, sig: AbortSignal) =>
+          generateOllamaCommentary(ollamaUrl, options.ollamaModel!, req, sig)
+      : undefined);
+
+  const models = [
+    ...(includeBuiltin
+      ? [
+          {
+            id: BUILTIN_ID,
+            name: 'ShogiCast Alpha (Standalone 1M TT)',
+            capabilities: ['engine'],
+            description: 'Standalone MIT search engine (no browser 80 KiB limit)',
+          },
+        ]
+      : []),
+    ...[...usiEngines.values()].map((e) => ({
+      id: e.id,
+      name: e.name,
+      capabilities: ['engine'],
+      description: 'External BYO USI engine',
+    })),
+    ...(options.ollamaModel
+      ? [
+          {
+            id: 'ollama:' + options.ollamaModel,
+            name: 'Ollama · ' + options.ollamaModel,
+            capabilities: ['commentary'],
+          },
+        ]
+      : []),
+  ];
+
+  const resolveEngineId = (requested: unknown): string | null => {
+    if (typeof requested === 'string' && requested.trim()) {
+      const id = requested.trim();
+      if (id === BUILTIN_ID && includeBuiltin) return BUILTIN_ID;
+      if (usiEngines.has(id)) return id;
+      return null;
+    }
+    if (includeBuiltin) return BUILTIN_ID;
+    return usiEngines.keys().next().value ?? null;
+  };
+
+  const server = createServer(async (req, res) => {
+    const addr = server.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+    if (!isAllowedHost(req.headers.host, actualPort)) {
+      res.writeHead(403).end();
+      return;
+    }
+    const origin = req.headers.origin;
+    if (!isAllowedOrigin(origin, allowlist, allowNullOrigin)) {
+      res.writeHead(403).end();
+      return;
+    }
+
+    const cors: Record<string, string> = {
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Cache-Control': 'no-store',
+    };
+    if (origin !== undefined) {
+      cors['Access-Control-Allow-Origin'] = origin;
+      cors.Vary = 'Origin';
+    }
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      cors['Access-Control-Allow-Private-Network'] = 'true';
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors).end();
+      return;
+    }
+
+    const path = (req.url || '/').split('?')[0];
+    const sendJson = (code: number, data: unknown) => {
+      res.writeHead(code, { ...cors, 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(data));
+    };
+
+    if (req.method === 'GET' && path === '/v1/models') {
+      sendJson(200, { protocol: 'shogicast/v1', server: serverInfo, models });
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      sendJson(404, { error: 'Not Found' });
+      return;
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      const code = (err as { statusCode?: number }).statusCode || 400;
+      sendJson(code, { error: err instanceof Error ? err.message : 'Bad Request' });
+      return;
+    }
+
+    const controller = new AbortController();
+    res.once('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      if (path === '/v1/engine/analyze') {
+        if (typeof body.sfen !== 'string' || typeof body.usi !== 'string') {
+          sendJson(400, { error: 'sfen and usi strings are required' });
+          return;
+        }
+        const engineId = resolveEngineId(body.model);
+        if (!engineId) {
+          sendJson(404, { error: 'Unknown engine model: ' + String(body.model ?? '') });
+          return;
+        }
+        if (engineId === BUILTIN_ID) {
+          sendJson(200, analyse(body.sfen, body.usi));
+          return;
+        }
+        const result = await usiAnalyze(
+          usiEngines.get(engineId)!,
+          body.sfen,
+          body.usi,
+          controller.signal,
+        );
+        sendJson(200, result);
+        return;
+      }
+
+      if (path === '/v1/engine/deep-search') {
+        if (typeof body.sfen !== 'string' || typeof body.usi !== 'string') {
+          sendJson(400, { error: 'sfen and usi strings are required' });
+          return;
+        }
+        const engineId = resolveEngineId(body.model);
+        if (!engineId) {
+          sendJson(404, { error: 'Unknown engine model: ' + String(body.model ?? '') });
+          return;
+        }
+        const budgetMs =
+          typeof body.budgetMs === 'number' && Number.isFinite(body.budgetMs)
+            ? Math.max(100, Math.min(120000, body.budgetMs))
+            : 1500;
+        const sse = String(req.headers.accept || '').includes('text/event-stream');
+        res.writeHead(200, {
+          ...cors,
+          'Content-Type': sse
+            ? 'text/event-stream; charset=utf-8'
+            : 'application/x-ndjson; charset=utf-8',
+        });
+        const emit = (result: unknown) => {
+          if (!result || res.destroyed || controller.signal.aborted) return;
+          res.write(sse ? `data: ${JSON.stringify(result)}\n\n` : `${JSON.stringify(result)}\n`);
+        };
+        if (engineId === BUILTIN_ID) {
+          deepSearch(body.sfen, body.usi, budgetMs, emit);
+        } else {
+          await usiDeepSearch(
+            usiEngines.get(engineId)!,
+            body.sfen,
+            body.usi,
+            budgetMs,
+            emit,
+            controller.signal,
+          );
+        }
+        if (!res.destroyed) res.end();
+        return;
+      }
+
+      if (path === '/v1/commentary/generate') {
+        if (!commentary) {
+          sendJson(404, { error: 'No commentary model configured' });
+          return;
+        }
+        const out = await commentary(body as CommentaryInput, controller.signal);
+        sendJson(200, out);
+        return;
+      }
+
+      sendJson(404, { error: 'Not Found' });
+    } catch (err) {
+      if (!res.headersSent) {
+        sendJson(500, { error: err instanceof Error ? err.message : 'Internal Error' });
+      } else if (!res.destroyed) {
+        res.end();
+      }
+    }
+  });
+
+  server.listen(port, '127.0.0.1');
+
+  return {
+    server,
+    async close() {
+      await Promise.all([...usiEngines.values()].map((e) => e.close()));
+      if (server.listening) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  };
+}
+
+const helpText = `node dist/server.mjs [options]
+ShogiCast-Runner (shogicast/v1) ローカルモデルランナーを起動します。
+
+  -p, --port <n>          待ち受けポート番号 (既定: 4175)
+  -c, --config <path>     設定ファイルパス (既定: ./models.json があれば読込)
+      --usi <path>        BYO USI エンジンの実行ファイルパス
+      --usi-name <name>   --usi の表示名
+      --ollama-model <m>  ローカル Ollama モデルで解説を生成
+      --ollama-url <u>    Ollama 接続先 (ループバックのみ、既定: http://127.0.0.1:11434)
+      --no-builtin        内蔵 MIT エンジン (shogicast-alpha) を無効化
+      --allow-null-origin file:// 単体HTMLからの Origin: null 接続を許可
+  -h, --help              このヘルプを表示`;
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const cfg = loadHubConfig();
+  if (cfg.help) {
+    console.log(helpText);
+    process.exit(0);
+  }
+  const hub = createModelsHubServer(cfg);
+  await once(hub.server, 'listening');
+  const addr = hub.server.address();
+  const actual = typeof addr === 'object' && addr ? addr.port : cfg.port;
+  console.log(`ShogiCast-Runner listening on http://127.0.0.1:${actual}`);
+  console.log(
+    `Connect ShogiCast Web: https://sakunokyumei.github.io/ShogiCast/?model-server=http://127.0.0.1:${actual}`,
+  );
+  console.log(`Registered engines: ${cfg.engines.length} (built-in: ${cfg.includeBuiltin})`);
+
+  const shutdown = () => {
+    void hub.close().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+models.json
+engines/
+shogi-cast-runner.zip
+SHA256SUMS
+*.bin
+*.log
+coverage/
+.env*
