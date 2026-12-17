@@ -32,6 +32,8 @@ Copy [models.example.json](./models.example.json) to `models.json`, or pass CLI 
 node dist/server.mjs --usi /path/to/usi-engine --usi-name "Custom USI" --ollama-model qwen2.5:7b
 ```
 
+`analyzeMs` sets the main USI search time per position. Its default is 450 ms and the setup page accepts 50–10,000 ms. If a different move was played, the runner also searches the position after that move.
+
 ## Development
 
 ```sh

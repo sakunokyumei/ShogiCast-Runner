@@ -52,12 +52,14 @@ node dist/server.mjs --open
       "id": "my-usi",
       "name": "My USI Engine",
       "path": "./engines/my-engine/engine.exe",
-      "analyzeMs": 300,
+      "analyzeMs": 450,
       "options": { "Threads": 4, "USI_Hash": 512 }
     }
   ]
 }
 ```
+
+`analyzeMs` は通常解析で最善手を探す時間です。既定は450 msで、設定画面から50〜10,000 msに調整できます。本譜が最善手と異なる局面では、別途、本譜の着手後も探索します。
 
 ### 方法 B: コマンドライン引数で直接指定する
 

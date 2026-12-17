@@ -1,3 +1,5 @@
+import { DEFAULT_ANALYZE_MS } from './usi/usi-client';
+
 export function renderSetupHtml(port: number): string {
   return `<!DOCTYPE html>
 <html lang="ja">
@@ -87,6 +89,9 @@ export function renderSetupHtml(port: number): string {
         <label>メモリ (USI_Hash MB)
           <select id="eng-hash"><option value="128">128</option><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select>
         </label>
+        <label>1局面の通常解析時間 (ms)
+          <input id="eng-time" type="number" min="50" max="10000" required value="${DEFAULT_ANALYZE_MS}">
+        </label>
       </div>
       <div class="row">
         <button type="button" class="btn primary" id="add-btn">この将棋AIを追加して反映</button>
@@ -171,6 +176,30 @@ export function renderSetupHtml(port: number): string {
           const path = document.createElement('small');
           path.textContent = e.path;
           info.append(title, document.createElement('br'), path);
+          const timeLabel = document.createElement('label');
+          timeLabel.textContent = '通常解析時間 (ms)';
+          const time = document.createElement('input');
+          time.type = 'number';
+          time.min = '50';
+          time.max = '10000';
+          time.required = true;
+          time.value = Math.max(50, Math.min(10000, Math.round(e.analyzeMs ?? ${DEFAULT_ANALYZE_MS})));
+          timeLabel.append(time);
+          const save = document.createElement('button');
+          save.type = 'button';
+          save.className = 'btn';
+          save.textContent = '解析時間を保存';
+          save.onclick = async () => {
+            if (!time.reportValidity()) return;
+            try {
+              const next = state.engines.map((item, i) => i === idx ? { ...item, analyzeMs: time.valueAsNumber } : item);
+              await saveConfig({ engines: next });
+              toast('通常解析時間を保存しました。');
+            } catch (err) {
+              toast(err.message);
+            }
+          };
+          info.append(timeLabel, save);
           const del = document.createElement('button');
           del.type = 'button';
           del.className = 'btn';
@@ -289,6 +318,8 @@ export function renderSetupHtml(port: number): string {
       const name = byId('eng-name').value.trim() || base;
       const threads = Number(byId('eng-threads').value) || 4;
       const hash = Number(byId('eng-hash').value) || 512;
+      const time = byId('eng-time');
+      if (!time.reportValidity()) return;
       const slug = (base.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'usi').replace(/^-|-$/g, '');
       const used = new Set(state.engines.map((e) => e.id));
       let id = slug || 'usi';
@@ -299,7 +330,7 @@ export function renderSetupHtml(port: number): string {
         await saveConfig({
           engines: [
             ...state.engines,
-            { id, name, path, analyzeMs: 300, options: { Threads: threads, USI_Hash: hash } },
+            { id, name, path, analyzeMs: time.valueAsNumber, options: { Threads: threads, USI_Hash: hash } },
           ],
         });
         byId('eng-path').value = '';
