@@ -62,6 +62,8 @@ export function renderSetupHtml(port: number): string {
         <a class="btn primary" id="open-shogicast" target="_blank" rel="noopener" href="https://sakunokyumei.github.io/ShogiCast/?model-server=http://127.0.0.1:${port}">♟️ ShogiCast を開いて対局・解説する</a>
       </div>
       <ul id="active-models"></ul>
+      <details><summary>棋譜を使って AI を比較するには</summary>
+      <p>ShogiCast の「棋譜を解説」でサンプルを開き、「一局を深掘り」を選びます。「AI検討」では登録したエンジンの第一候補を比較できます。Alpha 有効時は「創作TV」で棋風を選び、創作対局を放送できます。</p></details>
     </section>
 
     <section class="card">
