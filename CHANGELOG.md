@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Alpha の静的評価内訳、4棋風による分岐対局と創作棋譜生成、盤面から再構成した発言に限定する外部実況を追加。
+
 ### Added
 
 - 設定画面でつようら王11microを登録できます。評価ファイルの SHA-256、エンジンによる読み込み、初期局面の評価値を登録前に確認します。

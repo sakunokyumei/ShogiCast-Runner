@@ -77,6 +77,16 @@ node dist/server.mjs --usi ./engines/my-engine/engine.exe --usi-name "My Engine"
 
 ---
 
+## ShogiCast の「一局を深掘り」と連携する
+
+接続した ShogiCast で「棋譜を解説」からサンプルを読み込み、「一局を深掘り」を開きます。Alpha を有効にすると次の機能が使えます。
+
+- 「AI検討」で着手前後の静的評価を比較します。駒の損得、前進、玉の守り、敵玉への圧力の合計を先手視点で表示します。探索の評価や外部 USI の内部評価とは異なります。
+- 「分岐対局」「創作TV」では攻撃型・守備型・駒得優先・初級型を選べます。軽量な1手評価に重みと乱数を加え、駒得優先は取り返しの危険を軽く扱い、初級型は離れた駒の利きを見落とします。実際の棋力を再現するものではありません。
+- 「創作TV」では3局を生成します。静的評価が±150を超えて優勢側が入れ替わると5点、王手2点、駒取り1点、詰み20点で集計し、最高点の一局を返します。既定80手、最長160手で、終局や同一局面4回でも停止します。
+
+すべて既存のループバック制限を適用する任意の JSON POST 拡張です。/v1/studio/inspect は sfen と usi から before・after・facts を返します。/v1/studio/move は sfen と style から usi を返します。/v1/studio/generate は black・white と任意の plies を受け取ります。棋風の指定は attack、fortress、greedy、novice のいずれかです。生成は同時に1件までです。/v1/commentary/generate で verifiedOnly を true にすると、合法手を再生して確認した文だけを許可します。
+
 ## 開発・検証・ベンチマーク
 
 ```sh

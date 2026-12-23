@@ -47,3 +47,7 @@ npm run check   # typecheck + Biome lint + Vitest + esbuild
 npm run bench   # run shogicast-alpha node/NPS benchmark
 npm run format  # format code with Biome
 ```
+
+## Story Studio
+
+The optional studio endpoints provide static score components, four lightweight play styles and bounded exhibition generation for ShogiCast. Verified-only commentary accepts sentences reproduced from a legal move. No additional models or dependencies are required.

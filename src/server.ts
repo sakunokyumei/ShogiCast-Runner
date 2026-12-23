@@ -11,6 +11,7 @@ import {
 } from './commentary/ollama';
 import { loadHubConfig, validateEngineEntry } from './config';
 import { analyse, deepSearch } from './engine';
+import { exhibitionMove, generate, inspect, verifiedLines } from './engine/studio';
 import {
   listLocalOllamaModels,
   pickWindowsExecutableFile,
@@ -121,6 +122,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
   };
 
   let includeBuiltin = options.includeBuiltin !== false;
+  let generating = false;
   let engineConfigs: UsiEngineConfig[] = [];
   let usiEngines = new Map<string, UsiEngineProcess>();
   let ollamaModel: string | undefined;
@@ -400,6 +402,36 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     });
 
     try {
+      if (path.startsWith('/v1/studio/') && !includeBuiltin)
+        return sendJson(404, { error: 'Alpha disabled' });
+      if (path === '/v1/studio/move') {
+        try {
+          sendJson(200, exhibitionMove(body.sfen, body.style));
+        } catch {
+          sendJson(400, { error: 'Invalid position or style' });
+        }
+        return;
+      }
+      if (path === '/v1/studio/generate') {
+        if (generating) return sendJson(429, { error: 'Generation busy' });
+        generating = true;
+        try {
+          sendJson(200, await generate(body, controller.signal));
+        } catch {
+          if (!controller.signal.aborted) sendJson(400, { error: 'Invalid generation request' });
+        } finally {
+          generating = false;
+        }
+        return;
+      }
+      if (path === '/v1/studio/inspect') {
+        try {
+          sendJson(200, inspect(body.sfen, body.usi));
+        } catch {
+          sendJson(400, { error: 'Invalid move' });
+        }
+        return;
+      }
       if (path === '/v1/engine/analyze') {
         if (typeof body.sfen !== 'string' || typeof body.usi !== 'string') {
           sendJson(400, { error: 'sfen and usi strings are required' });
@@ -469,6 +501,19 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
         if (!commentary) {
           sendJson(404, { error: 'No commentary model configured' });
           return;
+        }
+        if (body.verifiedOnly === true) {
+          let facts: string[];
+          try {
+            facts = inspect(body.sfen, body.usi).facts;
+          } catch {
+            return sendJson(400, { error: 'Invalid move' });
+          }
+          const output = await commentary(
+            { positionFacts: facts, move: facts[0] },
+            controller.signal,
+          );
+          return sendJson(200, verifiedLines(facts, output));
         }
         const out = await commentary(body as CommentaryInput, controller.signal);
         sendJson(200, out);
