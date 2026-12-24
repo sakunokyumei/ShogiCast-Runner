@@ -6,15 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- Alpha の静的評価内訳、4棋風による分岐対局と創作棋譜生成、盤面から再構成した発言に限定する外部実況を追加。
+## [0.3.0] - 2026-12-25
 
 ### Added
 
+- Alpha の静的評価内訳、4種類の棋風による分岐対局と創作棋譜生成、盤面から再構成できる文に限定した外部実況に対応しました。ShogiCast の「一局を深掘り」から利用できます。
 - 設定画面でつようら王11microを登録できます。評価ファイルの SHA-256、エンジンによる読み込み、初期局面の評価値を登録前に確認します。
 
 ### Changed
 
 - 外部 USI エンジンの通常解析時間は既定で450 msです。設定画面からエンジンごとに調整できます。
+- 開発用の TypeScript と Vitest、CI・配布で使う GitHub Actions を更新しました。
 
 ### Fixed
 
