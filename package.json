@@ -1,6 +1,6 @@
 {
   "name": "shogi-cast-runner",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Local model runner & BYO USI / Ollama bridge for ShogiCast (shogicast/v1, MIT)",
   "author": "sakunokyumei",
   "license": "MIT",

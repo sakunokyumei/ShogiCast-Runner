@@ -1,13 +1,26 @@
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import packageInfo from '../package.json' with { type: 'json' };
 import {
   type CommentaryInput,
   generateOllamaCommentary,
   validateLoopbackUrl,
 } from './commentary/ollama';
-import { loadHubConfig } from './config';
+import { loadHubConfig, validateEngineEntry } from './config';
 import { analyse, deepSearch } from './engine';
+import { exhibitionMove, generate, inspect, verifiedLines } from './engine/studio';
+import {
+  listLocalOllamaModels,
+  pickWindowsExecutableFile,
+  saveHubConfigFile,
+  scanEnginesDir,
+  testUsiExecutable,
+} from './setup-helpers';
+import { renderSetupHtml } from './setup-ui';
+import { TSUYOURAOU_MICRO, tsuyouraouMicroOptions } from './usi/tsuyouraou';
 import { usiAnalyze, usiDeepSearch } from './usi/usi-adapter';
 import { type UsiEngineConfig, UsiEngineProcess } from './usi/usi-client';
 
@@ -17,6 +30,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const BUILTIN_ID = 'shogicast-alpha';
 
 export interface ModelsHubServerOptions {
+  configPath?: string;
   port?: number;
   allowNullOrigin?: boolean;
   allowedOrigins?: string[];
@@ -60,6 +74,11 @@ function isAllowedOrigin(
   return LOOPBACK_ORIGIN_RE.test(origin) || allowlist.has(origin);
 }
 
+function isSameOriginSetup(origin: string | undefined, hostHeader: string | undefined): boolean {
+  if (origin === undefined) return true;
+  return Boolean(hostHeader && origin === 'http://' + hostHeader);
+}
+
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const declared = req.headers['content-length'];
   if (declared !== undefined && !(Number(declared) <= MAX_BODY_BYTES)) {
@@ -88,63 +107,106 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 }
 
 /**
- * Starts the ShogiCast Model Protocol v1 (shogicast/v1) loopback hub server.
+ * Starts the ShogiCast Model Protocol v1 (shogicast/v1) loopback hub server
+ * plus the strict same-origin local setup web UI at GET /.
  */
 export function createModelsHubServer(options: ModelsHubServerOptions = {}): ModelsHubInstance {
+  const configPath = resolve(options.configPath ?? resolve(process.cwd(), 'models.json'));
+  const baseDir = dirname(configPath);
   const port = options.port ?? 4175;
   const allowNullOrigin = Boolean(options.allowNullOrigin);
   const allowlist = parseOriginAllowlist(options.allowedOrigins);
-  const includeBuiltin = options.includeBuiltin !== false;
-  const serverInfo = options.serverInfo ?? { name: 'ShogiCast-Runner Hub', version: '0.1.0' };
+  const serverInfo = options.serverInfo ?? {
+    name: 'ShogiCast-Runner Hub',
+    version: packageInfo.version,
+  };
 
-  const usiEngines = new Map<string, UsiEngineProcess>();
-  for (const cfg of options.engines ?? []) {
-    if (cfg.id === BUILTIN_ID) {
-      throw new Error(`Reserved engine id cannot be overridden: ${BUILTIN_ID}`);
+  let includeBuiltin = options.includeBuiltin !== false;
+  let generating = false;
+  let engineConfigs: UsiEngineConfig[] = [];
+  let usiEngines = new Map<string, UsiEngineProcess>();
+  let ollamaModel: string | undefined;
+  let ollamaUrl: string | undefined;
+  let commentary: ((req: CommentaryInput, signal: AbortSignal) => Promise<unknown>) | undefined;
+  let models: Array<{
+    id: string;
+    name: string;
+    capabilities: string[];
+    description?: string;
+  }> = [];
+
+  async function applyConfig(cfg: {
+    includeBuiltin: boolean;
+    engines: UsiEngineConfig[];
+    ollamaModel?: string;
+    ollamaUrl?: string;
+  }) {
+    const prevEngines = [...usiEngines.values()];
+    const nextMap = new Map<string, UsiEngineProcess>();
+    for (const entry of cfg.engines) {
+      if (entry.id === BUILTIN_ID) {
+        throw new Error(`Reserved engine id cannot be overridden: ${BUILTIN_ID}`);
+      }
+      if (nextMap.has(entry.id)) {
+        throw new Error(`Duplicate engine id: ${entry.id}`);
+      }
+      nextMap.set(entry.id, new UsiEngineProcess(entry));
     }
-    if (usiEngines.has(cfg.id)) {
-      throw new Error(`Duplicate engine id: ${cfg.id}`);
-    }
-    usiEngines.set(cfg.id, new UsiEngineProcess(cfg));
+
+    const nextOllamaModel = cfg.ollamaModel?.trim() || undefined;
+    const nextOllamaUrl = nextOllamaModel
+      ? validateLoopbackUrl(cfg.ollamaUrl ?? 'http://127.0.0.1:11434')
+      : undefined;
+
+    includeBuiltin = cfg.includeBuiltin;
+    engineConfigs = cfg.engines.map((e) => ({ ...e }));
+    usiEngines = nextMap;
+    ollamaModel = nextOllamaModel;
+    ollamaUrl = nextOllamaUrl;
+    commentary =
+      options.commentaryHandler ??
+      (nextOllamaUrl && nextOllamaModel
+        ? (req: CommentaryInput, sig: AbortSignal) =>
+            generateOllamaCommentary(nextOllamaUrl, nextOllamaModel, req, sig)
+        : undefined);
+
+    models = [
+      ...(includeBuiltin
+        ? [
+            {
+              id: BUILTIN_ID,
+              name: 'ShogiCast Alpha (Standalone 1M TT)',
+              capabilities: ['engine'],
+              description: 'Standalone MIT search engine (no browser 80 KiB limit)',
+            },
+          ]
+        : []),
+      ...[...usiEngines.values()].map((e) => ({
+        id: e.id,
+        name: e.name,
+        capabilities: ['engine'],
+        description: 'External BYO USI engine',
+      })),
+      ...(ollamaModel
+        ? [
+            {
+              id: 'ollama:' + ollamaModel,
+              name: 'Ollama · ' + ollamaModel,
+              capabilities: ['commentary'],
+            },
+          ]
+        : []),
+    ];
+
+    await Promise.all(prevEngines.map((proc) => proc.close().catch(() => {})));
   }
 
-  const ollamaUrl = options.ollamaModel
-    ? validateLoopbackUrl(options.ollamaUrl ?? 'http://127.0.0.1:11434')
-    : undefined;
-  const commentary =
-    options.commentaryHandler ??
-    (ollamaUrl && options.ollamaModel
-      ? (req: CommentaryInput, sig: AbortSignal) =>
-          generateOllamaCommentary(ollamaUrl, options.ollamaModel!, req, sig)
-      : undefined);
-
-  const models = [
-    ...(includeBuiltin
-      ? [
-          {
-            id: BUILTIN_ID,
-            name: 'ShogiCast Alpha (Standalone 1M TT)',
-            capabilities: ['engine'],
-            description: 'Standalone MIT search engine (no browser 80 KiB limit)',
-          },
-        ]
-      : []),
-    ...[...usiEngines.values()].map((e) => ({
-      id: e.id,
-      name: e.name,
-      capabilities: ['engine'],
-      description: 'External BYO USI engine',
-    })),
-    ...(options.ollamaModel
-      ? [
-          {
-            id: 'ollama:' + options.ollamaModel,
-            name: 'Ollama · ' + options.ollamaModel,
-            capabilities: ['commentary'],
-          },
-        ]
-      : []),
-  ];
+  void applyConfig({
+    includeBuiltin,
+    engines: options.engines ?? [],
+    ollamaModel: options.ollamaModel,
+    ollamaUrl: options.ollamaUrl,
+  });
 
   const resolveEngineId = (requested: unknown): string | null => {
     if (typeof requested === 'string' && requested.trim()) {
@@ -164,7 +226,129 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
       res.writeHead(403).end();
       return;
     }
+
+    const path = (req.url || '/').split('?')[0];
     const origin = req.headers.origin;
+
+    // Setup routes are strictly same-origin and never expose cross-origin CORS.
+    if (path === '/' || path.startsWith('/setup/')) {
+      if (!isSameOriginSetup(origin, req.headers.host)) {
+        res.writeHead(403).end();
+        return;
+      }
+      const sendLocalJson = (code: number, data: unknown) => {
+        res.writeHead(code, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify(data));
+      };
+      if (req.method === 'GET' && path === '/') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(renderSetupHtml(actualPort));
+        return;
+      }
+      if (req.method === 'GET' && path === '/setup/state') {
+        sendLocalJson(200, {
+          platform: process.platform,
+          configPath,
+          includeBuiltin,
+          engines: engineConfigs,
+          ollama: ollamaModel ? { url: ollamaUrl, model: ollamaModel } : undefined,
+          models,
+        });
+        return;
+      }
+      if (req.method === 'GET' && path === '/setup/scan-engines') {
+        sendLocalJson(200, { paths: scanEnginesDir(baseDir) });
+        return;
+      }
+      if (req.method === 'GET' && path === '/setup/ollama-models') {
+        sendLocalJson(200, await listLocalOllamaModels(ollamaUrl));
+        return;
+      }
+      if (req.method !== 'POST') {
+        sendLocalJson(404, { error: 'Not Found' });
+        return;
+      }
+      let setupBody: Record<string, unknown>;
+      try {
+        setupBody = await readJsonBody(req);
+      } catch (err) {
+        const code = (err as { statusCode?: number }).statusCode || 400;
+        sendLocalJson(code, { error: err instanceof Error ? err.message : 'Bad Request' });
+        return;
+      }
+      try {
+        if (path === '/setup/pick-file') {
+          sendLocalJson(200, { path: await pickWindowsExecutableFile() });
+          return;
+        }
+        if (path === '/setup/test-engine') {
+          const opts =
+            setupBody.options &&
+            typeof setupBody.options === 'object' &&
+            !Array.isArray(setupBody.options)
+              ? (setupBody.options as Record<string, string | number | boolean>)
+              : undefined;
+          if (setupBody.preset === TSUYOURAOU_MICRO) {
+            const preset = await tsuyouraouMicroOptions(setupBody.evalDir);
+            const options = { ...opts, ...preset };
+            const result = await testUsiExecutable(
+              String(setupBody.path ?? ''),
+              undefined,
+              options,
+              preset.EvalDir,
+            );
+            sendLocalJson(200, result.ok ? { ...result, options } : result);
+            return;
+          }
+          sendLocalJson(
+            200,
+            await testUsiExecutable(String(setupBody.path ?? ''), undefined, opts),
+          );
+          return;
+        }
+        if (path === '/setup/save') {
+          const nextEngines = Array.isArray(setupBody.engines)
+            ? setupBody.engines.map((entry, idx) => validateEngineEntry(entry, idx))
+            : engineConfigs;
+          const rawOllama =
+            setupBody.ollama &&
+            typeof setupBody.ollama === 'object' &&
+            !Array.isArray(setupBody.ollama)
+              ? (setupBody.ollama as { url?: string; model?: string })
+              : undefined;
+          const nextBuiltin =
+            typeof setupBody.includeBuiltin === 'boolean'
+              ? setupBody.includeBuiltin
+              : includeBuiltin;
+          const saved = saveHubConfigFile(configPath, {
+            port: actualPort,
+            includeBuiltin: nextBuiltin,
+            allowNullOrigin,
+            engines: nextEngines,
+            ...(rawOllama?.model ? { ollama: rawOllama } : {}),
+          });
+          await applyConfig({
+            includeBuiltin: saved.includeBuiltin !== false,
+            engines: saved.engines ?? [],
+            ollamaModel: saved.ollama?.model,
+            ollamaUrl: saved.ollama?.url,
+          });
+          sendLocalJson(200, { ok: true, models });
+          return;
+        }
+        sendLocalJson(404, { error: 'Not Found' });
+      } catch (err) {
+        sendLocalJson(400, { error: err instanceof Error ? err.message : 'Bad Request' });
+      }
+      return;
+    }
+
     if (!isAllowedOrigin(origin, allowlist, allowNullOrigin)) {
       res.writeHead(403).end();
       return;
@@ -188,7 +372,6 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
       return;
     }
 
-    const path = (req.url || '/').split('?')[0];
     const sendJson = (code: number, data: unknown) => {
       res.writeHead(code, { ...cors, 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(data));
@@ -219,6 +402,36 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     });
 
     try {
+      if (path.startsWith('/v1/studio/') && !includeBuiltin)
+        return sendJson(404, { error: 'Alpha disabled' });
+      if (path === '/v1/studio/move') {
+        try {
+          sendJson(200, exhibitionMove(body.sfen, body.style));
+        } catch {
+          sendJson(400, { error: 'Invalid position or style' });
+        }
+        return;
+      }
+      if (path === '/v1/studio/generate') {
+        if (generating) return sendJson(429, { error: 'Generation busy' });
+        generating = true;
+        try {
+          sendJson(200, await generate(body, controller.signal));
+        } catch {
+          if (!controller.signal.aborted) sendJson(400, { error: 'Invalid generation request' });
+        } finally {
+          generating = false;
+        }
+        return;
+      }
+      if (path === '/v1/studio/inspect') {
+        try {
+          sendJson(200, inspect(body.sfen, body.usi));
+        } catch {
+          sendJson(400, { error: 'Invalid move' });
+        }
+        return;
+      }
       if (path === '/v1/engine/analyze') {
         if (typeof body.sfen !== 'string' || typeof body.usi !== 'string') {
           sendJson(400, { error: 'sfen and usi strings are required' });
@@ -289,6 +502,19 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           sendJson(404, { error: 'No commentary model configured' });
           return;
         }
+        if (body.verifiedOnly === true) {
+          let facts: string[];
+          try {
+            facts = inspect(body.sfen, body.usi).facts;
+          } catch {
+            return sendJson(400, { error: 'Invalid move' });
+          }
+          const output = await commentary(
+            { positionFacts: facts, move: facts[0] },
+            controller.signal,
+          );
+          return sendJson(200, verifiedLines(facts, output));
+        }
         const out = await commentary(body as CommentaryInput, controller.signal);
         sendJson(200, out);
         return;
@@ -311,7 +537,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     async close() {
       await Promise.all([...usiEngines.values()].map((e) => e.close()));
       if (server.listening) {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
       }
     },
   };
@@ -328,6 +554,7 @@ ShogiCast-Runner (shogicast/v1) ローカルモデルランナーを起動しま
       --ollama-url <u>    Ollama 接続先 (ループバックのみ、既定: http://127.0.0.1:11434)
       --no-builtin        内蔵 MIT エンジン (shogicast-alpha) を無効化
       --allow-null-origin file:// 単体HTMLからの Origin: null 接続を許可
+      --open              起動後にブラウザでかんたん設定画面を開く
   -h, --help              このヘルプを表示`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -340,11 +567,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await once(hub.server, 'listening');
   const addr = hub.server.address();
   const actual = typeof addr === 'object' && addr ? addr.port : cfg.port;
-  console.log(`ShogiCast-Runner listening on http://127.0.0.1:${actual}`);
+  const setupUrl = `http://127.0.0.1:${actual}/`;
+  console.log(`ShogiCast-Runner listening on ${setupUrl}`);
   console.log(
     `Connect ShogiCast Web: https://sakunokyumei.github.io/ShogiCast/?model-server=http://127.0.0.1:${actual}`,
   );
   console.log(`Registered engines: ${cfg.engines.length} (built-in: ${cfg.includeBuiltin})`);
+
+  if (cfg.open && process.platform === 'win32') {
+    spawn('rundll32.exe', ['url.dll,FileProtocolHandler', setupUrl], {
+      shell: false,
+      windowsHide: true,
+      stdio: 'ignore',
+    }).on('error', () => console.log(setupUrl));
+  }
 
   const shutdown = () => {
     void hub.close().finally(() => process.exit(0));
