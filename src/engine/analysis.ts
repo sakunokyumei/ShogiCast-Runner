@@ -46,19 +46,26 @@ function placement(type: P, sq: Square, side: Color, own?: Square | null, enemy?
   return advance * (type === P.PAWN ? 7 : 3) + guard + pressure;
 }
 
-function staticScore(pos: Position) {
-  let score = 0;
+export function breakdown(pos: Position) {
+  let material = 0,
+    activity = 0,
+    guard = 0,
+    pressure = 0;
   for (const side of [Color.BLACK, Color.WHITE]) {
     const own = pos.board.findKing(side),
       enemy = pos.board.findKing(reverseColor(side));
     for (const sq of pos.board.listSquaresByColor(side)) {
       const type = pos.board.at(sq)!.type;
-      score += sign(side) * (value[type] + placement(type, sq, side, own, enemy));
+      material += sign(side) * value[type];
+      const advance = placement(type, sq, side);
+      activity += sign(side) * advance;
+      guard += sign(side) * (placement(type, sq, side, own) - advance);
+      pressure += sign(side) * (placement(type, sq, side, null, enemy) - advance);
     }
     for (const type of handPieceTypes)
-      score += sign(side) * pos.hand(side).count(type) * value[type];
+      material += sign(side) * pos.hand(side).count(type) * value[type];
   }
-  return score;
+  return { material, activity, guard, pressure, total: material + activity + guard + pressure };
 }
 
 // Static exchange evaluation. Either side can decline the next capture.
@@ -114,7 +121,7 @@ export function analyse(sfen: string, usi: string): Evaluation {
   let bestLine: string[] = [];
   for (const m of moves) {
     pos.doMove(m, { ignoreValidation: true });
-    const base = staticScore(pos) * side;
+    const base = breakdown(pos).total * side;
     const replies = listLegalMoves(pos).sort((a, b) => priority(b) - priority(a));
     // Prove a three-ply mate only if every legal defense is covered.
     let forcing = pos.checked && replies.length > 0 && replies.length <= 6;

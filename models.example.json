@@ -11,7 +11,7 @@
       "id": "my-usi-engine",
       "name": "My Local USI Engine",
       "path": "./engines/my-usi-engine/engine.exe",
-      "analyzeMs": 300,
+      "analyzeMs": 450,
       "options": {
         "Threads": 4,
         "USI_Hash": 512
