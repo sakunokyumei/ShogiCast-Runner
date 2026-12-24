@@ -65,6 +65,15 @@ jobs:
                   if name.endswith(".cmd"):
                       data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
                   zf.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+              readme_info = ZipInfo("engines/README.txt", (2026, 1, 1, 0, 0, 0))
+              readme_info.create_system = 3
+              readme_info.external_attr = 0o100644 << 16
+              zf.writestr(
+                  readme_info,
+                  "Place legally obtained USI engine folders here and launch StartModel.cmd.\r\n".encode("utf-8"),
+                  compress_type=ZIP_DEFLATED,
+                  compresslevel=9,
+              )
 
           sums = f"{sha256(zip_path.read_bytes()).hexdigest()}  {zip_path.name}\n"
           Path("SHA256SUMS").write_bytes(sums.encode("ascii"))

@@ -19,10 +19,9 @@ export interface RawShogiCastEngineResult {
 }
 
 export function usiScoreToSente(
-  score: UsiScore | undefined,
+  score: UsiScore,
   turn: Color,
 ): { score: number; mateDistance?: number } {
-  if (!score) return { score: 0 };
   const sign = turn === Color.BLACK ? 1 : -1;
   if (score.type === 'cp') {
     return { score: sign * Math.round(score.value) };
@@ -46,7 +45,10 @@ function buildResult(
       ? bestMove
       : (bestInfo?.pv?.[0] ?? usi);
   const pv = bestInfo?.pv?.length ? bestInfo.pv : [validBest];
-  const bestEval = usiScoreToSente(bestInfo?.score, turn);
+  if (!bestInfo?.score) {
+    throw new Error('USI engine returned no exact score for its best move');
+  }
+  const bestEval = usiScoreToSente(bestInfo.score, turn);
   const moverSign = turn === Color.BLACK ? 1 : -1;
 
   if (bestMove === usi || !playedOutcome) {
@@ -69,8 +71,9 @@ function buildResult(
     };
   }
 
-  const oppTurn = reverseColor(turn);
-  const playedEval = usiScoreToSente(playedOutcome.info?.score, oppTurn);
+  if (!playedOutcome.info?.score)
+    throw new Error('USI engine returned no exact score after the played move');
+  const playedEval = usiScoreToSente(playedOutcome.info.score, reverseColor(turn));
   const bestMover = moverSign * bestEval.score;
   const playedMover = moverSign * playedEval.score;
   const loss = Math.max(0, bestMover - playedMover);
