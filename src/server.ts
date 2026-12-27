@@ -10,7 +10,13 @@ import {
   validateLoopbackUrl,
 } from './commentary/ollama';
 import { loadHubConfig, validateEngineEntry } from './config';
-import { analyse, deepSearch } from './engine';
+import { analyse } from './engine';
+import { SearchPool } from './engine/worker';
+import { LAB_ID, Lab } from './lab/lab';
+
+declare const LAB_HTML: string;
+declare const LAB_JS: string;
+
 import { exhibitionMove, generate, inspect, verifiedLines } from './engine/studio';
 import {
   listLocalOllamaModels,
@@ -20,6 +26,7 @@ import {
   testUsiExecutable,
 } from './setup-helpers';
 import { renderSetupHtml } from './setup-ui';
+import { runAlpha } from './usi/alpha';
 import { TSUYOURAOU_MICRO, tsuyouraouMicroOptions } from './usi/tsuyouraou';
 import { usiAnalyze, usiDeepSearch } from './usi/usi-adapter';
 import { type UsiEngineConfig, UsiEngineProcess } from './usi/usi-client';
@@ -135,6 +142,14 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     description?: string;
   }> = [];
 
+  const searches = new SearchPool(2);
+  const lab = new Lab(baseDir, () => ({ enabled: includeBuiltin, engines: engineConfigs }));
+  const labEnabled = () => includeBuiltin && lab.active && !usiEngines.has(LAB_ID);
+  const catalog = () =>
+    labEnabled()
+      ? [...models, { id: LAB_ID, name: 'Lab · ' + lab.active!.name, capabilities: ['engine'] }]
+      : models;
+
   async function applyConfig(cfg: {
     includeBuiltin: boolean;
     engines: UsiEngineConfig[];
@@ -211,6 +226,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
   const resolveEngineId = (requested: unknown): string | null => {
     if (typeof requested === 'string' && requested.trim()) {
       const id = requested.trim();
+      if (id === LAB_ID && labEnabled()) return id;
       if (id === BUILTIN_ID && includeBuiltin) return BUILTIN_ID;
       if (usiEngines.has(id)) return id;
       return null;
@@ -251,6 +267,43 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
         res.end(renderSetupHtml(actualPort));
         return;
       }
+      if (req.method === 'GET' && path.startsWith('/setup/lab')) {
+        if (path === '/setup/lab' || path === '/setup/lab.js') {
+          const js = path.endsWith('.js');
+          res.writeHead(200, {
+            'Content-Type': (js ? 'text/javascript' : 'text/html') + '; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy':
+              "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+          });
+          res.end(js ? LAB_JS : LAB_HTML);
+          return;
+        }
+        if (path === '/setup/lab/state') {
+          try {
+            sendLocalJson(200, lab.state());
+          } catch {
+            sendLocalJson(500, { error: '保存先を確認してください' });
+          }
+          return;
+        }
+        const match = /^\/setup\/lab\/([a-f0-9-]+)\/(results.json|[0-9]+\.kif)$/.exec(path);
+        if (match) {
+          try {
+            const json = match[2] === 'results.json';
+            const data = lab.export(match[1], json ? -1 : Number.parseInt(match[2], 10));
+            res.writeHead(200, {
+              'Content-Type': (json ? 'application/json' : 'text/plain') + '; charset=utf-8',
+              'Content-Disposition': 'attachment; filename="runner-' + match[2] + '"',
+              'Cache-Control': 'no-store',
+            });
+            res.end(data);
+          } catch {
+            sendLocalJson(404, { error: 'Not found' });
+          }
+          return;
+        }
+      }
       if (req.method === 'GET' && path === '/setup/state') {
         sendLocalJson(200, {
           platform: process.platform,
@@ -258,7 +311,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           includeBuiltin,
           engines: engineConfigs,
           ollama: ollamaModel ? { url: ollamaUrl, model: ollamaModel } : undefined,
-          models,
+          models: catalog(),
         });
         return;
       }
@@ -283,6 +336,14 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
         return;
       }
       try {
+        if (path.startsWith('/setup/lab/')) {
+          if (req.headers['content-type']?.split(';')[0] !== 'application/json')
+            return sendLocalJson(415, { error: 'JSON required' });
+          if (path === '/setup/lab/activate' && usiEngines.has(LAB_ID) && setupBody.player !== null)
+            throw Error('USI ID shogicast-lab が使用中です');
+          sendLocalJson(200, await lab.action(path.slice('/setup/lab/'.length), setupBody));
+          return;
+        }
         if (path === '/setup/pick-file') {
           sendLocalJson(200, { path: await pickWindowsExecutableFile() });
           return;
@@ -313,6 +374,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           return;
         }
         if (path === '/setup/save') {
+          if (lab.busy) throw Error('対抗戦・学習の中断後に設定を変更してください');
           const nextEngines = Array.isArray(setupBody.engines)
             ? setupBody.engines.map((entry, idx) => validateEngineEntry(entry, idx))
             : engineConfigs;
@@ -339,7 +401,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
             ollamaModel: saved.ollama?.model,
             ollamaUrl: saved.ollama?.url,
           });
-          sendLocalJson(200, { ok: true, models });
+          sendLocalJson(200, { ok: true, models: catalog() });
           return;
         }
         sendLocalJson(404, { error: 'Not Found' });
@@ -378,7 +440,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     };
 
     if (req.method === 'GET' && path === '/v1/models') {
-      sendJson(200, { protocol: 'shogicast/v1', server: serverInfo, models });
+      sendJson(200, { protocol: 'shogicast/v1', server: serverInfo, models: catalog() });
       return;
     }
 
@@ -446,6 +508,16 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           sendJson(200, analyse(body.sfen, body.usi));
           return;
         }
+        if (engineId === LAB_ID && labEnabled()) {
+          if (searches.full) return sendJson(429, { error: 'Search queue full' });
+          const value = await searches.run(
+            { sfen: body.sfen, played: body.usi, ms: 300, weights: lab.active!.weights },
+            controller.signal,
+          );
+          if (!value) return sendJson(503, { error: 'Search timeout' });
+          sendJson(200, value);
+          return;
+        }
         const result = await usiAnalyze(
           usiEngines.get(engineId)!,
           body.sfen,
@@ -466,6 +538,8 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           sendJson(404, { error: 'Unknown engine model: ' + String(body.model ?? '') });
           return;
         }
+        if ((engineId === BUILTIN_ID || (engineId === LAB_ID && labEnabled())) && searches.full)
+          return sendJson(429, { error: 'Search queue full' });
         const budgetMs =
           typeof body.budgetMs === 'number' && Number.isFinite(body.budgetMs)
             ? Math.max(100, Math.min(120000, body.budgetMs))
@@ -481,8 +555,17 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           if (!result || res.destroyed || controller.signal.aborted) return;
           res.write(sse ? `data: ${JSON.stringify(result)}\n\n` : `${JSON.stringify(result)}\n`);
         };
-        if (engineId === BUILTIN_ID) {
-          deepSearch(body.sfen, body.usi, budgetMs, emit);
+        if (engineId === BUILTIN_ID || (engineId === LAB_ID && labEnabled())) {
+          await searches.run(
+            {
+              sfen: body.sfen,
+              played: body.usi,
+              ms: budgetMs,
+              weights: engineId === LAB_ID ? lab.active!.weights : undefined,
+            },
+            controller.signal,
+            emit,
+          );
         } else {
           await usiDeepSearch(
             usiEngines.get(engineId)!,
@@ -535,6 +618,8 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
   return {
     server,
     async close() {
+      searches.close();
+      await lab.stop();
       await Promise.all([...usiEngines.values()].map((e) => e.close()));
       if (server.listening) {
         await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
@@ -548,6 +633,7 @@ ShogiCast-Runner (shogicast/v1) ローカルモデルランナーを起動しま
 
   -p, --port <n>          待ち受けポート番号 (既定: 4175)
   -c, --config <path>     設定ファイルパス (既定: ./models.json があれば読込)
+      --alpha-usi         Alpha 単独の USI モード（HTTP サーバーなし）
       --usi <path>        BYO USI エンジンの実行ファイルパス
       --usi-name <name>   --usi の表示名
       --ollama-model <m>  ローカル Ollama モデルで解説を生成
@@ -558,6 +644,11 @@ ShogiCast-Runner (shogicast/v1) ローカルモデルランナーを起動しま
   -h, --help              このヘルプを表示`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === '--alpha-usi') runAlpha();
+  else await startHub();
+}
+
+async function startHub() {
   const cfg = loadHubConfig();
   if (cfg.help) {
     console.log(helpText);

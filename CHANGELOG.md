@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+- Added a local engine lab for paired self-play and BYO USI matches, parallel game workers, persistent history, restartable batches, KIF and JSON exports, and opening statistics.
+- Added four evaluation profiles and bounded outcome-based fitting with a held-out opening family. Profiles can be enabled as a separate ShogiCast engine.
+- Moved Alpha deep search off the HTTP thread. Updated capture pruning, root move search and short-clock fallback. Added standalone USI mode and a packaged engine integration check.
+- Kept replay, user play and commentary presentation in ShogiCast. Existing shogicast/v1 clients require no frontend changes.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

@@ -1,6 +1,6 @@
 import { Color, formatMove, Position } from 'tsshogi';
 import type { Evaluation } from './analysis';
-import { ILLEGAL, PIECE_VAL, SearchBoard, usi } from './search-board';
+import { captureGain, ILLEGAL, SearchBoard, usi, type Weights } from './search-board';
 
 const MATE = 30000,
   MATE_THRESHOLD = MATE - 100,
@@ -70,19 +70,40 @@ function notation(sfen: string, moves: string[]) {
 // with a full window before using its value as the lower bound for alternatives.
 export function deepSearch(
   sfen: string,
-  played: string,
+  played: string | null,
   budgetMs: number,
   progress?: (result: DeepResult) => void,
   maxDepth = 20,
-) {
+  weights?: Weights,
+): DeepResult | undefined {
   const start = performance.now(),
     deadline = start + budgetMs;
   const pos = Position.newBySFEN(sfen)!;
-  const board = new SearchBoard(pos);
+  const board = new SearchBoard(pos, weights);
   const roots = board.moves();
+  // A very short clock may expire in quiescence before depth one completes.
+  // Reserve a legal static fallback scored with the same profile.
+  let fallback = 0,
+    fallbackScore = -INF;
+  if (played === null) {
+    for (const m of roots) {
+      const cap = board.make(m);
+      if (cap === ILLEGAL) continue;
+      const mate = board.inCheck() && !board.hasLegalMove();
+      const score = mate ? MATE - 1 : -board.evaluate();
+      board.undo(m, cap);
+      if (score > fallbackScore) {
+        fallbackScore = score;
+        fallback = m;
+        if (mate) break;
+      }
+    }
+    if (!fallback) return;
+  }
   const actual = roots.find((m) => usi(m) === played);
-  const recorded = pos.createMoveByUSI(played);
-  if (!actual || !recorded || !pos.isValidMove(recorded)) throw new Error('本譜の手が不正です');
+  const recorded = played && pos.createMoveByUSI(played);
+  if (played !== null && (!actual || !recorded || !pos.isValidMove(recorded)))
+    throw new Error('本譜の手が不正です');
 
   // Advance generation instead of zeroing the entire TT every call.
   searchGen = (searchGen + 1) & 255;
@@ -97,7 +118,7 @@ export function deepSearch(
 
   const curGen = searchGen;
   let nodes = 0,
-    previous = 0,
+    previous = fallback,
     iterDepth = 0,
     prevPlayedScore = 0;
   let completed: DeepResult | undefined;
@@ -161,7 +182,9 @@ export function deepSearch(
     if (quiet) {
       staticEval = board.evaluate();
       best = staticEval;
-      if (best >= beta || depth <= -5) return best;
+      // Keep the first full-window pass cheap on drop-heavy positions.
+      // Subsequent iterations restore the full tactical horizon.
+      if (best >= beta || depth <= (iterDepth === 1 ? -2 : -5)) return best;
       if (best > alpha) alpha = best;
     }
 
@@ -291,8 +314,13 @@ export function deepSearch(
       if (quiet && alpha < MATE_THRESHOLD) {
         const v = board.board[move & 255];
         const victim = v < 0 ? -v : v;
-        if (staticEval + PIECE_VAL[victim] + (isPromote ? 500 : 0) + 200 < alpha) {
-          continue;
+        // Include hand gain and protect checking captures from delta pruning.
+        if (staticEval + captureGain(victim) + (isPromote ? 450 : 0) + 200 < alpha) {
+          const taken = board.make(move);
+          if (taken === ILLEGAL) continue;
+          const givesCheck = board.inCheck();
+          board.undo(move, taken);
+          if (!givesCheck) continue;
         }
       }
 
@@ -429,10 +457,15 @@ export function deepSearch(
   }
 
   try {
-    for (let depth = 2; depth <= maxDepth; depth++) {
+    for (let depth = 1; depth <= maxDepth; depth++) {
       iterDepth = depth;
       playedMoves = [];
       const bestScore = search(depth, -INF, INF, 0, true, 0);
+      if (played === null) {
+        playedMoves = extractPv(0);
+        playedScore = bestScore;
+        if (!playedMoves.length) break;
+      }
       if (!playedMoves.length) throw new Error('本譜の手を再現できません');
       prevPlayedScore = playedScore;
       const bestMoves = extractPv(0);
@@ -459,7 +492,7 @@ export function deepSearch(
         score: (pos.color === Color.BLACK ? 1 : -1) * playedScore,
         loss: bestScore - playedScore,
         mate: playedScore === MATE - 1,
-        missedMate: bestScore === MATE - 1 && bestMoves[0] !== actual,
+        missedMate: played !== null && bestScore === MATE - 1 && bestMoves[0] !== actual,
         allowsMate: playedScore === -MATE + 2,
         forcedThree: bestScore === MATE - 3,
       };
@@ -468,6 +501,31 @@ export function deepSearch(
     }
   } catch (error) {
     if (error !== STOP) throw error;
+  }
+  if (!completed && played === null && fallback) {
+    const best = usi(fallback);
+    const [text] = notation(sfen, [best]);
+    return {
+      depth: 0,
+      nodes,
+      elapsed: Math.round(performance.now() - start),
+      best,
+      bestText: text,
+      bestLine: [best],
+      actualLine: [best],
+      bestReply: '',
+      reply: '',
+      candidateText: text,
+      actualText: text,
+      score: (pos.color === Color.BLACK ? 1 : -1) * fallbackScore,
+      loss: 0,
+      mate: fallbackScore === MATE - 1,
+      actualMateDistance: mateDistance(fallbackScore),
+      bestMateDistance: mateDistance(fallbackScore),
+      missedMate: false,
+      allowsMate: false,
+      forcedThree: false,
+    } satisfies DeepResult;
   }
   return completed;
 }

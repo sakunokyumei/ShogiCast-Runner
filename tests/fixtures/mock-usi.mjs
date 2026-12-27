@@ -33,7 +33,8 @@ rl.on('line', (raw) => {
   }
   if (line.startsWith('position ')) {
     hasMoves = line.includes(' moves ');
-    currentBest = hasMoves ? '3c3d' : '7g7f';
+    currentBest =
+      mode === 'resign' ? 'resign' : mode === 'illegal' ? '7g7d' : hasMoves ? '3c3d' : '7g7f';
     return;
   }
   if (line.startsWith('go ')) {

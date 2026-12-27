@@ -15,6 +15,24 @@ describe('shogicast-alpha standalone engine', () => {
     expect(mateEv.loss).toBe(0);
   });
 
+  it('streams an initial bounded pass before full-depth tactical search', () => {
+    const depths: number[] = [];
+    const result = deepSearch(
+      START_SFEN,
+      '7g7f',
+      1000,
+      (r) => {
+        depths.push(r.depth);
+        expect(r.actualLine[0]).toBe('7g7f');
+        expect(r.bestLine[0]).toBe(r.best);
+        expect(r.loss).toBeGreaterThanOrEqual(0);
+      },
+      3,
+    );
+    expect(depths).toEqual([1, 2, 3]);
+    expect(result?.depth).toBe(3);
+  });
+
   it('runs iterative deepening safely across consecutive searches with 1M TT', () => {
     const r1 = deepSearch(START_SFEN, '7g7f', 80);
     const r2 = deepSearch(

@@ -183,6 +183,19 @@ export function usi(m: number) {
   );
 }
 
+// Percentages relative to Alpha. Material and piece-square terms stay fixed.
+export type Weights = { guard: number; pressure: number; reserve: number; ranging: number };
+export const profiles = {
+  standard: { guard: 100, pressure: 100, reserve: 100, ranging: 0 },
+  attack: { guard: 75, pressure: 175, reserve: 140, ranging: 0 },
+  fortress: { guard: 180, pressure: 80, reserve: 85, ranging: 0 },
+  ranging: { guard: 125, pressure: 105, reserve: 100, ranging: 100 },
+} satisfies Record<string, Weights>;
+
+export function captureGain(victim: number) {
+  return PIECE_VAL[victim] + HAND_VAL[plain[victim]];
+}
+
 export class SearchBoard {
   readonly board = new Int8Array(W * W).fill(WALL);
   readonly hands = new Int8Array(16);
@@ -195,7 +208,10 @@ export class SearchBoard {
   // Byte pairs encode every square and hand count without hash collisions.
   private packed = new Uint16Array(50);
 
-  constructor(pos: Position) {
+  constructor(
+    pos: Position,
+    readonly weights: Weights = profiles.standard,
+  ) {
     this.side = pos.color === Color.BLACK ? 1 : -1;
     let hLo = this.side < 0 ? Z_SIDE_LO : 0;
     let hHi = this.side < 0 ? Z_SIDE_HI : 0;
@@ -392,6 +408,17 @@ export class SearchBoard {
     return captured;
   }
 
+  hasLegalMove() {
+    // Keep the candidate list separate from the scratch space used by pawn drop checks.
+    for (const m of this.moves()) {
+      const cap = this.make(m);
+      if (cap === WALL) continue;
+      this.undo(m, cap);
+      return true;
+    }
+    return false;
+  }
+
   // A pawn checking from the adjacent square cannot be blocked by a drop.
   private hasBoardReply() {
     const count = this.generateMoves(scratchMoves, 0, false, true);
@@ -487,8 +514,9 @@ export class SearchBoard {
     );
   }
 
-  evaluate() {
-    let total = this.baseEval;
+  evaluate(features?: Weights) {
+    let guard = 0,
+      pressure = 0;
     const b = this.board;
     const bk = this.kings[2];
     const wk = this.kings[0];
@@ -498,9 +526,9 @@ export class SearchBoard {
         const p = b[bk + KING_RING_OFFSETS[i]];
         if (p === 0 || p === WALL) continue;
         if (p > 0) {
-          if (p === GOLD || p === SILVER || (p >= 9 && p <= 12)) total += KING_RING_GUARD[i];
+          if (p === GOLD || p === SILVER || (p >= 9 && p <= 12)) guard += KING_RING_GUARD[i];
         } else {
-          total -= (KING_RING_ATTACK[i] * ATK_WEIGHT[-p]) >> 4;
+          pressure -= (KING_RING_ATTACK[i] * ATK_WEIGHT[-p]) >> 4;
         }
       }
     }
@@ -510,13 +538,32 @@ export class SearchBoard {
         if (p === 0 || p === WALL) continue;
         if (p < 0) {
           const t = -p;
-          if (t === GOLD || t === SILVER || (t >= 9 && t <= 12)) total -= KING_RING_GUARD[i];
+          if (t === GOLD || t === SILVER || (t >= 9 && t <= 12)) guard -= KING_RING_GUARD[i];
         } else {
-          total += (KING_RING_ATTACK[i] * ATK_WEIGHT[p]) >> 4;
+          pressure += (KING_RING_ATTACK[i] * ATK_WEIGHT[p]) >> 4;
         }
       }
     }
-    return this.side * total;
+    // Extra flexibility of forcing drops, independent of hand material.
+    const h = this.hands;
+    const reserve =
+      12 * (h[3] - h[11]) + 18 * (h[4] + h[5] - h[12] - h[13]) + 30 * (h[6] + h[7] - h[14] - h[15]);
+    let ranging = 0;
+    const w = this.weights;
+    if (w.ranging || features) {
+      // Rook on files 5–8 in one's own camp (mirror for White).
+      for (let rank = 8; rank <= 10; rank++) {
+        for (let file = 3; file <= 6; file++) {
+          const sq = rank * W + file;
+          if (b[sq] === ROOK) ranging += 75;
+          if (b[168 - sq] === -ROOK) ranging -= 75;
+        }
+      }
+    }
+    if (features) Object.assign(features, { guard, pressure, reserve, ranging });
+    const bonus =
+      guard * w.guard + pressure * w.pressure + reserve * w.reserve + ranging * w.ranging;
+    return this.side * (this.baseEval + Math.trunc(bonus / 100));
   }
 }
 export { WALL as ILLEGAL };

@@ -189,6 +189,10 @@ export class UsiEngineProcess {
         idx = this.#buffer.indexOf('\n');
       }
     });
+    // A child exiting during stop/quit may close stdin before the write completes.
+    proc.stdin.on('error', () => {
+      if (this.#proc === proc) proc.kill();
+    });
     proc.stderr.resume();
     proc.on('error', (err) => {
       if (this.#proc === proc) {
@@ -212,9 +216,10 @@ export class UsiEngineProcess {
           else if (line.startsWith('id author ')) this.#engineMeta.author = line.slice(10).trim();
           return line.trim() === 'usiok';
         };
-        const usiOk = this.#waitForLine(metaWaiter, 10000);
+        // Child stdout events run on a later turn. Only install a waiter
+        // after a successful synchronous write, since abort can close stdin.
         this.#send('usi');
-        await usiOk;
+        await this.#waitForLine(metaWaiter, 10000);
 
         if (this.#config.options) {
           for (const [key, val] of Object.entries(this.#config.options)) {
@@ -223,18 +228,23 @@ export class UsiEngineProcess {
             this.#send(`setoption name ${cleanKey} value ${cleanVal}`);
           }
         }
-        const readyOk = this.#waitForLine((line) => {
+        this.#send('isready');
+        await this.#waitForLine((line) => {
           if (line.startsWith('info string ')) onReadyInfo?.(line);
           return line.trim() === 'readyok';
         }, 15000);
-        this.#send('isready');
-        await readyOk;
       } catch (err) {
         await this.close().catch(() => {});
         throw err;
       }
     })();
     return this.#readyPromise;
+  }
+
+  // Dedicated tournament process, called once before its first search.
+  async newGame() {
+    await this.ensureReady();
+    this.#send('usinewgame');
   }
 
   search(
@@ -290,11 +300,6 @@ export class UsiEngineProcess {
         };
         this.#lineListeners.add(onLine);
 
-        const bestmovePromise = this.#waitForLine(
-          (line) => line.startsWith('bestmove '),
-          cleanMs + 10000,
-        );
-
         const onAbort = () => {
           if (!stopSent) {
             stopSent = true;
@@ -314,7 +319,10 @@ export class UsiEngineProcess {
         try {
           this.#send(cleanPos);
           this.#send(`go movetime ${cleanMs}`);
-          const bestLine = await bestmovePromise;
+          const bestLine = await this.#waitForLine(
+            (line) => line.startsWith('bestmove '),
+            cleanMs + 10000,
+          );
           const parts = bestLine.trim().split(/\s+/);
           const bestmove = parts[1] ?? '';
           const ponder = parts[2] === 'ponder' ? parts[3] : undefined;
@@ -376,8 +384,7 @@ export class UsiEngineProcess {
       }, 1000);
       proc.once('close', finish);
       try {
-        proc.stdin.write('quit\n');
-        proc.stdin.end();
+        if (proc.stdin.writable) proc.stdin.end('quit\n');
       } catch {
         try {
           proc.kill();

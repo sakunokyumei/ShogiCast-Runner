@@ -24,6 +24,16 @@ node dist/server.mjs --open
 
 On Windows, extract `shogi-cast-runner.zip` from [GitHub Releases](https://github.com/sakunokyumei/ShogiCast-Runner/releases) and double-click [StartModel.cmd](./StartModel.cmd). It automatically opens `http://127.0.0.1:4175/`, where you can click **ShogiCast を開いて対局・解説する** to launch ShogiCast pre-connected, or add local USI engines and Ollama models visually without editing JSON files.
 
+## Engine lab
+
+Open **AI開発室** at `/setup/lab` for automated paired games, self-play, opening statistics and evaluation tuning. Use ShogiCast for human play, replay, spectating and commentary. Export KIF for ShogiCast or JSON for analysis. The same-origin lab can use Alpha or registered USI engines. It creates up to four parallel games, with a separate process per external engine seat. Limit USI threads and hash size accordingly.
+
+- Choose standard, attack, fortress or ranging rook, or select the same player twice for self-play. The eight starting lines rotate in pairs with reversed colors. Limits are 1–500 pairs, 20–10,000 ms per move and 16–320 plies. Draws count half. Games reaching the ply limit without a result are excluded from scores. Opening counts include scripted moves up to ply 24. The 27-point declaration is automatic.
+- Finished games are saved in `.runner-lab/` beside the config. Resume replays unfinished games from their starting lines. Use the same Runner version and USI configuration. Engine binaries are not fingerprinted. Timed results may vary.
+- A finished batch with at least six decisive games of at least 16 plies across three starting families can train bounded logistic weights for king guard, pressure, reserves and rook placement. One family is held out. Lower prediction error does not guarantee stronger play. Compare the candidate against standard in a fresh batch. Return to the source batch to select it again.
+- Explicitly enable a profile to expose a separate `shogicast-lab` engine to ShogiCast. Reconnect to refresh the list. Default Alpha stays available. No automatic deployment.
+- Run `node dist/server.mjs --alpha-usi` for a standalone stdin/stdout engine without HTTP. The USI option `Style` supports `standard`, `attack`, `fortress` and `ranging`. Timed search, depth up to 20, infinite search and stop are supported. No ponder, MultiPV or dedicated mate solver.
+
 ## CLI Options & Configuration
 
 Copy [models.example.json](./models.example.json) to `models.json`, or pass CLI flags directly:

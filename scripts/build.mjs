@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
+import { assets } from './assets.mjs';
 
 mkdirSync('dist', { recursive: true });
 
@@ -15,6 +16,7 @@ import { createRequire as __scRequire } from 'node:module'; const require = __sc
 
 await esbuild.build({
   entryPoints: ['src/server.ts'],
+  define: assets(),
   outfile: 'dist/server.mjs',
   bundle: true,
   minify: true,

@@ -50,17 +50,18 @@ export function renderSetupHtml(port: number): string {
     <header>
       <div>
         <h1>ShogiCast-Runner かんたん設定</h1>
-        <p style="margin:2px 0 0;">このウィンドウが開いている間、ShogiCast からローカル将棋AIを利用できます。</p>
+        <p style="margin:2px 0 0;">Runner が起動している間、ShogiCast からローカル将棋AIを利用できます。</p>
       </div>
       <span class="pill" id="hub-status">起動中</span>
     </header>
 
     <section class="card">
-      <h2>① すぐに遊ぶ</h2>
-      <p>標準の「ShogiCast Alpha」がすでに有効です。下のボタンを押すと、接続済みの状態で公開アプリが開きます。</p>
+      <h2>① 将棋AIを使う・育てる</h2>
+      <p>対局・観戦・実況は ShogiCast へ。自動対抗戦や学習は Runner の AI開発室で実行します。</p>
       <div class="row">
         <a class="btn primary" id="open-shogicast" target="_blank" rel="noopener" href="https://sakunokyumei.github.io/ShogiCast/?model-server=http://127.0.0.1:${port}">♟️ ShogiCast を開いて対局・解説する</a>
       </div>
+      <a class="btn" href="/setup/lab" target="_blank" rel="noopener">AI開発室を開く　自動対抗戦・定跡統計・評価学習</a>
       <ul id="active-models"></ul>
       <details><summary>棋譜を使って AI を比較するには</summary>
       <p>ShogiCast の「棋譜を解説」でサンプルを開き、「一局を深掘り」を選びます。「AI検討」では登録したエンジンの第一候補を比較できます。Alpha 有効時は「創作TV」で棋風を選び、創作対局を放送できます。</p></details>

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 models.json
+.runner-lab/
 engines/
 shogi-cast-runner.zip
 SHA256SUMS
