@@ -57,9 +57,12 @@ export function renderSetupHtml(port: number): string {
 
     <section class="card">
       <h2>① 将棋AIを使う・育てる</h2>
+      <p id="connection" role="status">ShogiCast からの通信を確認中…</p>
+      <p>すでに ShogiCast を開いている場合は、そのタブに戻って「ローカルモデル」から接続できます。接続先は <code id="endpoint"></code> です。</p>
       <p>対局・観戦・実況は ShogiCast へ。自動対抗戦や学習は Runner の AI開発室で実行します。</p>
       <div class="row">
         <a class="btn primary" id="open-shogicast" target="_blank" rel="noopener" href="https://sakunokyumei.github.io/ShogiCast/?model-server=http://127.0.0.1:${port}">♟️ ShogiCast を開いて対局・解説する</a>
+        <button type="button" class="btn" id="copy-endpoint">接続先をコピー</button>
       </div>
       <a class="btn" href="/setup/lab" target="_blank" rel="noopener">AI開発室を開く　自動対抗戦・定跡統計・評価学習</a>
       <ul id="active-models"></ul>
@@ -139,6 +142,38 @@ export function renderSetupHtml(port: number): string {
 
     byId('open-shogicast').href =
       'https://sakunokyumei.github.io/ShogiCast/?model-server=' + encodeURIComponent(location.origin);
+    byId('endpoint').textContent = location.origin;
+    byId('copy-endpoint').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(location.origin);
+        toast('接続先をコピーしました');
+      } catch {
+        toast('接続先を選択してコピーしてください：' + location.origin);
+      }
+    };
+
+    let checking = false;
+    async function checkConnection() {
+      if (document.hidden || checking) return;
+      checking = true;
+      const line = byId('connection');
+      try {
+        const { secondsAgo } = await api('/setup/connection', { signal: AbortSignal.timeout(4000) });
+        if (byId('hub-status').textContent === '応答なし') await loadState();
+        line.textContent = secondsAgo === null
+          ? '接続待ち · 初回はブラウザでローカルネットワークへのアクセスを許可してください。'
+          : secondsAgo < 35 ? 'ブラウザからのモデル一覧の取得を確認しました。'
+          : '最後のモデル一覧の取得から ' + secondsAgo + ' 秒経過。ShogiCast のタブに戻ると接続を確認できます。';
+      } catch {
+        byId('hub-status').textContent = '応答なし';
+        line.textContent = 'Runner と通信できません。StartModel.cmd の起動を確認してください。';
+      } finally {
+        checking = false;
+      }
+    }
+    void checkConnection();
+    setInterval(checkConnection, 5000);
+    document.addEventListener('visibilitychange', checkConnection);
 
     function toast(msg) {
       const el = byId('toast');

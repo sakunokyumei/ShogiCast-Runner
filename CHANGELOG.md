@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+### ShogiCast との接続
+- かんたん設定画面で、ブラウザからのモデル一覧の取得状況を確認できます。Runner が応答しなくなったときも画面上でお知らせします。
+- 「接続先をコピー」で、ポートを変更した場合も開いている ShogiCast にアドレスを貼り付けられます。
+- ShogiCast v1.9.0 で棋譜を開いている場合は、そのタブに戻って「ローカルモデル」から接続してください。接続後はタブに戻るとモデル一覧が自動更新されます。
+
 ## [0.4.0] - 2026-12-27
 
 - Added a local engine lab for paired self-play and BYO USI matches, parallel game workers, persistent history, restartable batches, KIF and JSON exports, and opening statistics.

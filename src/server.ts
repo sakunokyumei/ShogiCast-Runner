@@ -130,6 +130,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
 
   let includeBuiltin = options.includeBuiltin !== false;
   let generating = false;
+  let lastCatalogRead: number | undefined;
   let engineConfigs: UsiEngineConfig[] = [];
   let usiEngines = new Map<string, UsiEngineProcess>();
   let ollamaModel: string | undefined;
@@ -304,6 +305,15 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
           return;
         }
       }
+      if (req.method === 'GET' && path === '/setup/connection') {
+        sendLocalJson(200, {
+          secondsAgo:
+            lastCatalogRead === undefined
+              ? null
+              : Math.floor((Date.now() - lastCatalogRead) / 1000),
+        });
+        return;
+      }
       if (req.method === 'GET' && path === '/setup/state') {
         sendLocalJson(200, {
           platform: process.platform,
@@ -440,6 +450,7 @@ export function createModelsHubServer(options: ModelsHubServerOptions = {}): Mod
     };
 
     if (req.method === 'GET' && path === '/v1/models') {
+      if (origin !== undefined) lastCatalogRead = Date.now();
       sendJson(200, { protocol: 'shogicast/v1', server: serverInfo, models: catalog() });
       return;
     }

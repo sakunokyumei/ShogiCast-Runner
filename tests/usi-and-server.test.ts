@@ -344,6 +344,14 @@ describe('ShogiCast-Runner HTTP hub', () => {
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get('content-type')).toContain('text/html');
     expect(await htmlRes.text()).toContain('ShogiCast-Runner かんたん設定');
+    const connection = () => fetch(base + '/setup/connection').then((res) => res.json());
+    expect(await connection()).toEqual({ secondsAgo: null });
+    const headers = { Origin: 'https://sakunokyumei.github.io' };
+    expect((await fetch(base + '/setup/connection', { headers })).status).toBe(403);
+    await fetch(base + '/v1/models', { headers: { Origin: 'https://evil.example' } });
+    expect(await connection()).toEqual({ secondsAgo: null });
+    await fetch(base + '/v1/models', { headers });
+    expect(await connection()).toEqual({ secondsAgo: expect.any(Number) });
 
     // Cross-origin /setup/* requests MUST be rejected (even from allowed GitHub Pages origin)
     expect(
