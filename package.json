@@ -37,7 +37,7 @@
     "tsshogi": "2.3.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^22.10.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
